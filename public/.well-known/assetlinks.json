@@ -1,0 +1,8 @@
+[{
+      "relation": ["delegate_permission/common.handle_all_urls"],
+      "target": {
+        "namespace": "android_app",
+        "package_name": "app.vercel.digitala_klade.twa",
+        "sha256_cert_fingerprints": ["20:D2:08:87:F9:59:DD:A1:ED:37:60:29:36:B1:D7:8D:E1:B5:09:13:9D:52:BB:0F:C2:37:0C:7A:F4:F8:7A:B2"]
+      }
+    }]
