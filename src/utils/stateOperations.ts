@@ -106,6 +106,7 @@ export function startShiftOperation(
     startLocation: input.startLocation,
     endLocation: null,
     notes: input.notes?.trim() ?? '',
+    isExtended10h: false,
   };
 
   next.shifts.push(newShift);
@@ -212,6 +213,18 @@ export function toggleRestFerryOperation(
   return next;
 }
 
+export function toggleShiftExtended10hOperation(
+  state: AppDataState,
+  shiftId: string,
+  isExtended10h: boolean
+): AppDataState {
+  const next = cloneState(state);
+  const target = next.shifts.find((s) => s.id === shiftId);
+  if (!target) return next;
+  target.isExtended10h = isExtended10h;
+  return next;
+}
+
 /**
  * Smart Time Correction for a Shift:
  * - Changing shift.startTime automatically adjusts the preceding rest's endTime.
@@ -229,6 +242,7 @@ export function updateShiftWithSmartCorrection(
     startOdometer?: number;
     endOdometer?: number | null;
     notes?: string;
+    isExtended10h?: boolean;
   }
 ): { nextState: AppDataState; error?: string } {
   const next = cloneState(state);
@@ -293,6 +307,7 @@ export function updateShiftWithSmartCorrection(
     target.distanceDriven = Math.max(0, target.endOdometer - target.startOdometer);
   }
   if (updates.notes !== undefined) target.notes = updates.notes.trim();
+  if (updates.isExtended10h !== undefined) target.isExtended10h = updates.isExtended10h;
 
   return { nextState: next };
 }
@@ -593,7 +608,10 @@ export function validateBackupPayload(raw: unknown): {
     : {}) as Record<string, unknown>;
 
   const normalized: AppDataState = {
-    shifts: payload.shifts as Shift[],
+    shifts: (payload.shifts as Shift[]).map((s) => ({
+      ...s,
+      isExtended10h: Boolean(s.isExtended10h),
+    })),
     rests: payload.rests as RestPeriod[],
     gpsMarks: payload.gpsMarks as GpsMark[],
     trailers: payload.trailers as TrailerRecord[],

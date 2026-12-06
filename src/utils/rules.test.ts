@@ -12,6 +12,7 @@ import {
   classifyRestTypeByDuration,
   computeRestThresholds,
   computeStartTimeFromDuration,
+  wouldExceedExtended10hLimit,
 } from './euRules';
 import {
   startShiftOperation,
@@ -20,6 +21,7 @@ import {
   updateRestWithSmartCorrection,
   swapTrailerOperation,
   toggleRestFerryOperation,
+  toggleShiftExtended10hOperation,
   applyFerryNoteSync,
   pushUndoSnapshot,
   restoreFromUndoSnapshot,
@@ -366,5 +368,60 @@ test('Ferry/train rest mode syncs isFerry + notes and is searchable via Global S
   assert.equal(activeRestOff.isFerry, false);
   assert.equal(activeRestOff.notes, '');
 });
+
+test('10h extended driving days count since weekly rest, enforce 2/2 limit warning, and survive JSON backup', () => {
+  const nowMs = new Date('2026-12-05T12:00:00.000Z').getTime();
+  const seed = createSeedData(nowMs);
+
+  // Seed has shift_seed_2 marked isExtended10h: true -> 1/2 used
+  const w1 = computeWeeklyRestStatus(seed.shifts, seed.rests, seed.settings, nowMs);
+  assert.equal(w1.extended10hDaysUsed, 1);
+  assert.equal(w1.extended10hDaysRemaining, 1);
+
+  // Marking shift_seed_3 as 10h reaches 2/2 without exceeding
+  assert.equal(wouldExceedExtended10hLimit(seed.shifts, w1, 'shift_seed_3', true), false);
+  const twoUsed = toggleShiftExtended10hOperation(seed, 'shift_seed_3', true);
+  const w2 = computeWeeklyRestStatus(twoUsed.shifts, twoUsed.rests, twoUsed.settings, nowMs);
+  assert.equal(w2.extended10hDaysUsed, 2);
+  assert.equal(w2.extended10hDaysRemaining, 0);
+
+  // Attempting to enable a 3rd 10h day in the same work week triggers limit warning check
+  assert.equal(wouldExceedExtended10hLimit(twoUsed.shifts, w2, 'shift_seed_1', true), true);
+  // Disabling an already-enabled 10h shift is always allowed
+  assert.equal(wouldExceedExtended10hLimit(twoUsed.shifts, w2, 'shift_seed_3', false), false);
+
+  // Editing completed shift via updateShiftWithSmartCorrection persists isExtended10h
+  const editedRes = updateShiftWithSmartCorrection(twoUsed, 'shift_seed_3', {
+    isExtended10h: false,
+  });
+  assert.equal(editedRes.error, undefined);
+  assert.equal(
+    editedRes.nextState.shifts.find((s) => s.id === 'shift_seed_3')?.isExtended10h,
+    false
+  );
+
+  // JSON export/import round-trip preserves isExtended10h faithfully
+  const backupRes = validateBackupPayload(
+    JSON.parse(JSON.stringify({ version: 1, data: twoUsed }))
+  );
+  assert.equal(backupRes.valid, true);
+  assert.equal(
+    backupRes.data?.shifts.find((s) => s.id === 'shift_seed_2')?.isExtended10h,
+    true
+  );
+  assert.equal(
+    backupRes.data?.shifts.find((s) => s.id === 'shift_seed_3')?.isExtended10h,
+    true
+  );
+  assert.equal(
+    backupRes.data?.shifts.find((s) => s.id === 'shift_seed_1')?.isExtended10h,
+    false
+  );
+
+  // Global search finds 10h shifts
+  const search10h = runGlobalSearch(twoUsed, '10h', nowMs);
+  assert.equal(search10h.shifts.length, 2);
+});
+
 
 

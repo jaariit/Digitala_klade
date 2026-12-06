@@ -165,6 +165,7 @@ export function runGlobalSearch(
           dist !== null ? `${dist} ${dist}km` : 'aktiva',
           formatDurationHM(durMs),
           `${durHours}h`,
+          s.isExtended10h ? '10h pagarinata brauksana diena' : '',
           s.notes,
         ].join(' ')
       );

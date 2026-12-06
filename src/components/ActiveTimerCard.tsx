@@ -1,15 +1,21 @@
 import React, { useState } from 'react';
 import {
+  AlertTriangle,
   ChevronDown,
   ChevronUp,
   Clock,
   Fuel,
+  Gauge,
   Play,
   Ship,
   Square,
 } from 'lucide-react';
 import type { RestPeriod, Shift } from '../types/models';
-import { FERRY_EU_RULE_HINT, REST_TYPE_LABELS } from '../types/models';
+import {
+  EXTENDED_10H_LIMIT_WARNING,
+  FERRY_EU_RULE_HINT,
+  REST_TYPE_LABELS,
+} from '../types/models';
 import {
   formatDateShort,
   formatDateTimeShort,
@@ -26,6 +32,7 @@ interface ActiveTimerCardProps {
   activeRest: RestPeriod | null;
   dailyStatus: DailyWindowStatus;
   lastFull45hRestEndIso: string | null;
+  extended10hDaysUsed: number;
   nowMs: number;
   defaultTruck: string;
   defaultTrailer: string;
@@ -35,6 +42,7 @@ interface ActiveTimerCardProps {
   onOpenEditActiveTime: () => void;
   onOpenAddFuel: () => void;
   onToggleFerryRest: (restId: string, isFerry: boolean) => void;
+  onToggleExtended10h: (shiftId: string, isExtended10h: boolean) => boolean;
 }
 
 export const ActiveTimerCard: React.FC<ActiveTimerCardProps> = ({
@@ -42,6 +50,7 @@ export const ActiveTimerCard: React.FC<ActiveTimerCardProps> = ({
   activeRest,
   dailyStatus,
   lastFull45hRestEndIso,
+  extended10hDaysUsed,
   nowMs,
   defaultTruck,
   defaultTrailer,
@@ -51,9 +60,11 @@ export const ActiveTimerCard: React.FC<ActiveTimerCardProps> = ({
   onOpenEditActiveTime,
   onOpenAddFuel,
   onToggleFerryRest,
+  onToggleExtended10h,
 }) => {
   const [preferExtended15h, setPreferExtended15h] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
+  const [limitWarningVisible, setLimitWarningVisible] = useState(false);
 
   const isWorking = Boolean(activeShift);
   const startIso = activeShift?.startTime ?? activeRest?.startTime ?? null;
@@ -91,6 +102,8 @@ export const ActiveTimerCard: React.FC<ActiveTimerCardProps> = ({
       : 'text-[#A1A1AA]';
 
   const canToggleFerry = !isWorking && Boolean(activeRest);
+  const canToggle10h = isWorking && Boolean(activeShift);
+  const isActiveShift10h = Boolean(activeShift?.isExtended10h);
 
   return (
     <section
@@ -359,7 +372,83 @@ export const ActiveTimerCard: React.FC<ActiveTimerCardProps> = ({
             )}
           </div>
 
-          {/* 2. Last Full 45h Weekly Rest */}
+          {/* 2. 10h Extended Driving Day Toggle */}
+          <div className="pt-3 border-t border-[#2E2E34] space-y-2">
+            <div className="flex items-center justify-between gap-4">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <Gauge
+                  className={`w-4 h-4 shrink-0 ${
+                    canToggle10h && isActiveShift10h
+                      ? 'text-orange-400'
+                      : 'text-[#A1A1AA]'
+                  }`}
+                />
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <span className="text-sm font-medium text-[#F4F4F6]">
+                      10h braukšanas diena
+                    </span>
+                    <span
+                      className={`text-[11px] font-mono tabular-nums ${
+                        extended10hDaysUsed >= 2
+                          ? 'text-orange-400 font-semibold'
+                          : 'text-[#71717A]'
+                      }`}
+                    >
+                      ({extended10hDaysUsed}/2)
+                    </span>
+                  </div>
+                  <div className="text-[11px] text-[#71717A]">
+                    {canToggle10h
+                      ? 'Pagarinātā diena — atļauta līdz 2x nedēļā'
+                      : 'Pagarinātā diena — atļauta līdz 2x nedēļā (aktīvās maiņas laikā)'}
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                data-testid="extended-10h-toggle"
+                disabled={!canToggle10h}
+                aria-checked={Boolean(canToggle10h && isActiveShift10h)}
+                aria-label="10h braukšanas diena"
+                onClick={() => {
+                  if (!activeShift) return;
+                  const nextVal = !isActiveShift10h;
+                  const applied = onToggleExtended10h(activeShift.id, nextVal);
+                  setLimitWarningVisible(!applied && nextVal);
+                }}
+                className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 ${
+                  !canToggle10h
+                    ? 'opacity-40 cursor-not-allowed bg-[#151419] border-[#2E2E34]'
+                    : isActiveShift10h
+                    ? 'bg-orange-500 border-orange-400'
+                    : 'bg-[#151419] border-[#2E2E34]'
+                }`}
+              >
+                <span
+                  className={`inline-block h-5 w-5 rounded-full bg-[#F4F4F6] transition-transform ${
+                    canToggle10h && isActiveShift10h
+                      ? 'translate-x-6'
+                      : 'translate-x-1'
+                  }`}
+                />
+              </button>
+            </div>
+
+            {limitWarningVisible && canToggle10h && !isActiveShift10h && (
+              <div
+                role="alert"
+                data-testid="extended-10h-limit-warning"
+                className="flex items-start gap-2 text-xs text-orange-300 leading-relaxed rounded-xl bg-orange-500/10 border border-orange-500/30 px-3.5 py-2.5"
+              >
+                <AlertTriangle className="w-4 h-4 text-orange-400 shrink-0 mt-0.5" />
+                <span>{EXTENDED_10H_LIMIT_WARNING}</span>
+              </div>
+            )}
+          </div>
+
+          {/* 3. Last Full 45h Weekly Rest */}
           <div
             data-testid="last-full-45h-row"
             className="rounded-xl bg-[#242428] px-3.5 py-2.5 flex items-center justify-between gap-3 text-xs"

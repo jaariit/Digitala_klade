@@ -22,7 +22,7 @@ import type {
   RestType,
   UndoSnapshot,
 } from './types/models';
-import { GPS_CATEGORY_LABELS } from './types/models';
+import { EXTENDED_10H_LIMIT_WARNING, GPS_CATEGORY_LABELS } from './types/models';
 import { loadAppState, saveAppState } from './utils/db';
 import { createEmptyState, createSeedData } from './utils/seedData';
 import {
@@ -40,6 +40,7 @@ import {
   startShiftOperation,
   swapTrailerOperation,
   toggleRestFerryOperation,
+  toggleShiftExtended10hOperation,
   updateRestWithSmartCorrection,
   updateShiftWithSmartCorrection,
   validateBackupPayload,
@@ -47,6 +48,7 @@ import {
 import {
   computeDailyWindowStatus,
   computeWeeklyRestStatus,
+  wouldExceedExtended10hLimit,
 } from './utils/euRules';
 import {
   buildGoogleMapsUrl,
@@ -302,6 +304,25 @@ export default function App() {
     );
   };
 
+  const handleToggleExtended10h = (shiftId: string, isExtended10h: boolean): boolean => {
+    if (!data || !weeklyStatus) return false;
+    if (
+      isExtended10h &&
+      wouldExceedExtended10hLimit(data.shifts, weeklyStatus, shiftId, true)
+    ) {
+      showToast(EXTENDED_10H_LIMIT_WARNING, { durationMs: 4200 });
+      return false;
+    }
+    commitState(
+      (cur) => toggleShiftExtended10hOperation(cur, shiftId, isExtended10h),
+      isExtended10h ? 'Atzīmēta 10h braukšanas diena' : 'Noņemta 10h braukšanas diena',
+      isExtended10h
+        ? 'Atzīmēta 10h pagarinātā braukšanas diena'
+        : '10h braukšanas dienas atzīme noņemta'
+    );
+    return true;
+  };
+
   const handleSmartShiftStartEdit = (shiftId: string, newStartIso: string): string | null => {
     if (!data) return 'Dati nav ielādēti.';
     const res = updateShiftWithSmartCorrection(data, shiftId, { startTime: newStartIso });
@@ -472,9 +493,17 @@ export default function App() {
       startOdometer: number;
       endOdometer: number | null;
       notes: string;
+      isExtended10h: boolean;
     }
   ): string | null => {
     if (!data) return 'Dati nav ielādēti.';
+    if (
+      weeklyStatus &&
+      updates.isExtended10h &&
+      wouldExceedExtended10hLimit(data.shifts, weeklyStatus, shiftId, true)
+    ) {
+      return EXTENDED_10H_LIMIT_WARNING;
+    }
     const res = updateShiftWithSmartCorrection(data, shiftId, updates);
     if (res.error) return res.error;
     commitState(() => res.nextState, 'Rediģēta maiņa kalendārā', 'Maiņa atjaunināta');
@@ -781,6 +810,7 @@ export default function App() {
                 activeRest={activeRest}
                 dailyStatus={dailyStatus}
                 lastFull45hRestEndIso={weeklyStatus.lastFull45hRestEndIso}
+                extended10hDaysUsed={weeklyStatus.extended10hDaysUsed}
                 nowMs={nowMs}
                 defaultTruck={data.settings.defaultTruckPlate}
                 defaultTrailer={data.settings.defaultTrailerPlate}
@@ -790,6 +820,7 @@ export default function App() {
                 onOpenEditActiveTime={() => setEditActiveTimeOpen(true)}
                 onOpenAddFuel={() => setAddFuelOpen(true)}
                 onToggleFerryRest={handleToggleFerryRest}
+                onToggleExtended10h={handleToggleExtended10h}
               />
 
               {/* EU 561/2006 Regulation Helper Cards (or interactive Rest Thresholds when resting) */}
@@ -836,8 +867,18 @@ export default function App() {
                             className="py-3 flex items-center justify-between gap-3"
                           >
                             <div className="min-w-0">
-                              <div className="text-sm font-medium text-[#F4F4F6] font-mono tabular-nums truncate">
-                                {formatDateTimeShort(shift.startTime)} · {formatDurationHM(durMs)}
+                              <div className="flex items-center gap-1.5 text-sm font-medium text-[#F4F4F6] font-mono tabular-nums truncate">
+                                <span className="truncate">
+                                  {formatDateTimeShort(shift.startTime)} · {formatDurationHM(durMs)}
+                                </span>
+                                {shift.isExtended10h && (
+                                  <span
+                                    data-testid="recent-shift-10h-badge"
+                                    className="px-1.5 py-0.5 rounded-md bg-orange-500/15 border border-orange-500/40 text-orange-400 text-[10px] font-mono font-semibold leading-none shrink-0"
+                                  >
+                                    10h
+                                  </span>
+                                )}
                               </div>
                               <div className="text-xs text-[#A1A1AA] font-mono truncate mt-0.5">
                                 {shift.truckPlate} / {shift.trailerPlate || '—'}

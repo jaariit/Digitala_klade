@@ -44,6 +44,8 @@ export interface WeeklyRestStatus {
   isMandatory45h: boolean;
   hasWarningOverride: boolean;
   recommendationNote: string;
+  extended10hDaysUsed: number;
+  extended10hDaysRemaining: number;
 }
 
 export interface RestThresholdItem {
@@ -214,6 +216,15 @@ export function computeWeeklyRestStatus(
     recommendationNote = 'Nav reģistrētas iepriekšējās iknedēļas atpūtas — ieteicama 45h vai 24h.';
   }
 
+  // Count extended 10h driving days since the last completed weekly rest (24h or 45h)
+  const extended10hDaysUsed = sortedShifts.filter((s) => {
+    if (!s.isExtended10h) return false;
+    if (workWeekStartMs === null) return true;
+    const shiftStartMs = new Date(s.startTime).getTime();
+    return shiftStartMs >= workWeekStartMs - 60_000;
+  }).length;
+  const extended10hDaysRemaining = Math.max(0, 2 - extended10hDaysUsed);
+
   return {
     lastWeeklyRest,
     lastWeeklyRestEndIso,
@@ -232,7 +243,33 @@ export function computeWeeklyRestStatus(
     isMandatory45h,
     hasWarningOverride,
     recommendationNote,
+    extended10hDaysUsed,
+    extended10hDaysRemaining,
   };
+}
+
+/**
+ * Checks whether enabling 10h extended driving on `shiftId` would exceed
+ * the EU 561/2006 weekly limit of 2 extended 10h driving days in the current work week.
+ */
+export function wouldExceedExtended10hLimit(
+  shifts: Shift[],
+  weeklyStatus: WeeklyRestStatus,
+  shiftId: string,
+  nextEnabled: boolean
+): boolean {
+  if (!nextEnabled) return false;
+  const target = shifts.find((s) => s.id === shiftId);
+  if (!target || target.isExtended10h) return false;
+
+  const workWeekStartMs = weeklyStatus.workWeekStartIso
+    ? new Date(weeklyStatus.workWeekStartIso).getTime()
+    : null;
+  const shiftStartMs = new Date(target.startTime).getTime();
+  const inCurrentWorkWeek =
+    workWeekStartMs === null || shiftStartMs >= workWeekStartMs - 60_000;
+
+  return inCurrentWorkWeek && weeklyStatus.extended10hDaysUsed >= 2;
 }
 
 export function computeDailyWindowStatus(

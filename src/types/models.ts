@@ -18,7 +18,11 @@ export interface Shift {
   startLocation: GeoPoint | null;
   endLocation: GeoPoint | null;
   notes: string;
+  isExtended10h?: boolean;
 }
+
+export const EXTENDED_10H_LIMIT_WARNING =
+  'Šajā darba nedēļā jau izmantotas 2/2 pagarinātās 10h braukšanas dienas (ES 561/2006 limits).';
 
 export type RestType = 'daily' | 'weekly_24' | 'weekly_45';
 

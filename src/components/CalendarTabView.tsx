@@ -1,8 +1,10 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   ChevronLeft,
   ChevronRight,
   ExternalLink,
+  Gauge,
   Pencil,
   Route,
   Ship,
@@ -16,6 +18,7 @@ import type {
   Shift,
 } from '../types/models';
 import {
+  EXTENDED_10H_LIMIT_WARNING,
   FERRY_EU_RULE_HINT,
   REST_TYPE_LABELS,
 } from '../types/models';
@@ -32,7 +35,7 @@ import {
   toLocalDateKey,
 } from '../utils/dateTime';
 import type { WeeklyRestStatus } from '../utils/euRules';
-import { isWeeklyRestPeriod } from '../utils/euRules';
+import { isWeeklyRestPeriod, wouldExceedExtended10hLimit } from '../utils/euRules';
 import { filterGpsMarksForShift } from '../utils/routing';
 import { applyFerryNoteSync } from '../utils/stateOperations';
 import { LightLeafletMap, type MapRouteInfo } from './LightLeafletMap';
@@ -128,6 +131,7 @@ interface CalendarTabViewProps {
       startOdometer: number;
       endOdometer: number | null;
       notes: string;
+      isExtended10h: boolean;
     }
   ) => string | null;
   onDeleteShift: (shiftId: string) => void;
@@ -195,6 +199,8 @@ export const CalendarTabView: React.FC<CalendarTabViewProps> = ({
   const [sStartOdo, setSStartOdo] = useState('');
   const [sEndOdo, setSEndOdo] = useState('');
   const [sNotes, setSNotes] = useState('');
+  const [sIsExtended10h, setSIsExtended10h] = useState(false);
+  const [sLimitWarning, setSLimitWarning] = useState(false);
 
   // Rest edit form fields
   const [rStart, setRStart] = useState('');
@@ -212,6 +218,8 @@ export const CalendarTabView: React.FC<CalendarTabViewProps> = ({
     setSStartOdo(String(shift.startOdometer));
     setSEndOdo(shift.endOdometer !== null ? String(shift.endOdometer) : '');
     setSNotes(shift.notes);
+    setSIsExtended10h(Boolean(shift.isExtended10h));
+    setSLimitWarning(false);
     setEditError('');
   };
 
@@ -254,6 +262,16 @@ export const CalendarTabView: React.FC<CalendarTabViewProps> = ({
     for (const s of shifts) {
       set.add(toLocalDateKey(s.startTime));
       if (s.endTime) set.add(toLocalDateKey(s.endTime));
+    }
+    return set;
+  }, [shifts]);
+
+  const extended10hDaySet = useMemo(() => {
+    const set = new Set<string>();
+    for (const s of shifts) {
+      if (s.isExtended10h) {
+        set.add(toLocalDateKey(s.startTime));
+      }
     }
     return set;
   }, [shifts]);
@@ -365,6 +383,7 @@ export const CalendarTabView: React.FC<CalendarTabViewProps> = ({
       startOdometer: Number(sStartOdo) || 0,
       endOdometer: sEndOdo.trim() ? Number(sEndOdo) : null,
       notes: sNotes.trim(),
+      isExtended10h: sIsExtended10h,
     });
     if (err) {
       setEditError(err);
@@ -441,6 +460,7 @@ export const CalendarTabView: React.FC<CalendarTabViewProps> = ({
               const isSelected = cell.key === selectedDayKey;
               const isToday = cell.key === toLocalDateKey(today);
               const hasWork = workDaySet.has(cell.key);
+              const has10h = extended10hDaySet.has(cell.key);
               const weeklyRest = weeklyRestDayMap.get(cell.key);
               const inActiveWeek = isInActiveWorkWeek(cell.date);
 
@@ -451,7 +471,9 @@ export const CalendarTabView: React.FC<CalendarTabViewProps> = ({
                   onClick={() => setSelectedDayKey(cell.key)}
                   aria-label={`${cell.date.getDate()}. ${getLatvianMonthName(cell.date.getMonth())}${
                     hasWork ? ', darba diena' : ''
-                  }${weeklyRest ? `, iknedēļas atpūta ${weeklyRest}h` : ''}`}
+                  }${has10h ? ', 10h braukšanas diena' : ''}${
+                    weeklyRest ? `, iknedēļas atpūta ${weeklyRest}h` : ''
+                  }`}
                   aria-pressed={isSelected}
                   className={`min-h-[48px] rounded-xl p-1 flex flex-col items-center justify-center gap-0.5 text-sm font-mono tabular-nums transition-colors border ${
                     isSelected
@@ -470,9 +492,26 @@ export const CalendarTabView: React.FC<CalendarTabViewProps> = ({
                   }`}
                 >
                   <span>{cell.date.getDate()}</span>
-                  <span className="text-[10px] leading-none font-sans font-medium">
-                    {weeklyRest ? `${weeklyRest}h` : hasWork ? 'Darbs' : ''}
-                  </span>
+                  {weeklyRest ? (
+                    <span className="text-[10px] leading-none font-sans font-medium">
+                      {weeklyRest}h
+                    </span>
+                  ) : has10h ? (
+                    <span
+                      data-testid="calendar-cell-10h-badge"
+                      className={`text-[10px] leading-none font-mono font-semibold px-1 py-0.5 rounded ${
+                        isSelected
+                          ? 'bg-[#151419]/20 text-[#151419]'
+                          : 'bg-orange-500/20 text-orange-400'
+                      }`}
+                    >
+                      10h
+                    </span>
+                  ) : (
+                    <span className="text-[10px] leading-none font-sans font-medium">
+                      {hasWork ? 'Darbs' : ''}
+                    </span>
+                  )}
                 </button>
               );
             })}
@@ -483,6 +522,12 @@ export const CalendarTabView: React.FC<CalendarTabViewProps> = ({
             <span className="inline-flex items-center gap-1.5">
               <span className="w-3 h-3 rounded bg-emerald-500/30 border border-emerald-500/60" />
               Darba diena (aktīvā nedēļa)
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="px-1 py-0.5 rounded bg-orange-500/20 text-orange-400 font-mono text-[10px] font-semibold leading-none">
+                10h
+              </span>
+              Pagarinātā 10h diena
             </span>
             <span className="inline-flex items-center gap-1.5">
               <span className="w-3 h-3 rounded bg-sky-500/25 border border-sky-500/50" />
@@ -526,12 +571,22 @@ export const CalendarTabView: React.FC<CalendarTabViewProps> = ({
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div>
-                        <div className="text-sm font-semibold text-[#F4F4F6] font-mono tabular-nums">
-                          {formatTimeHM(shift.startTime)} —{' '}
-                          {shift.endTime ? formatTimeHM(shift.endTime) : 'aktīva'}{' '}
-                          <span className="text-[#A1A1AA] font-normal">
-                            ({formatDurationHM(durMs)})
+                        <div className="flex flex-wrap items-center gap-2 text-sm font-semibold text-[#F4F4F6] font-mono tabular-nums">
+                          <span>
+                            {formatTimeHM(shift.startTime)} —{' '}
+                            {shift.endTime ? formatTimeHM(shift.endTime) : 'aktīva'}{' '}
+                            <span className="text-[#A1A1AA] font-normal">
+                              ({formatDurationHM(durMs)})
+                            </span>
                           </span>
+                          {shift.isExtended10h && (
+                            <span
+                              data-testid="shift-10h-badge"
+                              className="px-1.5 py-0.5 rounded-md bg-orange-500/15 border border-orange-500/40 text-orange-400 text-[11px] font-mono font-semibold leading-none"
+                            >
+                              10h
+                            </span>
+                          )}
                         </div>
                         <div className="text-xs text-[#A1A1AA] mt-0.5 font-mono tabular-nums">
                           {shift.truckPlate} / {shift.trailerPlate || 'bez piekabes'} ·{' '}
@@ -762,6 +817,67 @@ export const CalendarTabView: React.FC<CalendarTabViewProps> = ({
                 className="w-full min-h-[44px] px-3 rounded-xl bg-[#242428] border border-[#2E2E34] text-[#F4F4F6] font-mono text-sm"
               />
             </div>
+          </div>
+
+          {/* 10h Extended Driving Day Toggle inside Edit Shift Modal */}
+          <div className="rounded-xl bg-[#242428] p-3.5 space-y-2">
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <Gauge
+                  className={`w-4 h-4 shrink-0 ${
+                    sIsExtended10h ? 'text-orange-400' : 'text-[#A1A1AA]'
+                  }`}
+                />
+                <div className="min-w-0">
+                  <div className="text-sm font-medium text-[#F4F4F6]">
+                    10h braukšanas diena
+                  </div>
+                  <div className="text-[11px] text-[#71717A]">
+                    Pagarinātā diena — atļauta līdz 2x nedēļā
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                data-testid="edit-shift-10h-toggle"
+                aria-checked={sIsExtended10h}
+                aria-label="10h braukšanas diena"
+                onClick={() => {
+                  const nextVal = !sIsExtended10h;
+                  if (
+                    editingShift &&
+                    nextVal &&
+                    wouldExceedExtended10hLimit(shifts, weeklyStatus, editingShift.id, true)
+                  ) {
+                    setSLimitWarning(true);
+                    return;
+                  }
+                  setSLimitWarning(false);
+                  setSIsExtended10h(nextVal);
+                }}
+                className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full border transition-colors ${
+                  sIsExtended10h
+                    ? 'bg-orange-500 border-orange-400'
+                    : 'bg-[#151419] border-[#2E2E34]'
+                }`}
+              >
+                <span
+                  className={`inline-block h-5 w-5 rounded-full bg-[#F4F4F6] transition-transform ${
+                    sIsExtended10h ? 'translate-x-6' : 'translate-x-1'
+                  }`}
+                />
+              </button>
+            </div>
+            {sLimitWarning && (
+              <div
+                role="alert"
+                className="flex items-start gap-2 text-xs text-orange-300 leading-relaxed pt-1"
+              >
+                <AlertTriangle className="w-4 h-4 text-orange-400 shrink-0 mt-0.5" />
+                <span>{EXTENDED_10H_LIMIT_WARNING}</span>
+              </div>
+            )}
           </div>
 
           <div>

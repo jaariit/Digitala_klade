@@ -79,6 +79,7 @@ export function createSeedData(nowMs = Date.now()): AppDataState {
           label: 'Varšava, A2 MOP',
         },
         notes: 'Pagarinātā diena (13h 30m), piekabes maiņa Kauņā.',
+        isExtended10h: true,
       },
       {
         id: 'shift_seed_3',

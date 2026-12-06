@@ -46,14 +46,29 @@ export const EuRegulationCards: React.FC<EuRegulationCardsProps> = ({
           data-testid="rest-thresholds-card"
           className="rounded-2xl bg-[#1C1C1C] border border-[#2E2E34] p-5 flex flex-col justify-between gap-4"
         >
-          <div className="space-y-1">
-            <div className="flex items-baseline justify-between gap-2">
+          <div className="space-y-1.5">
+            <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
               <h2 className="text-base font-semibold text-[#F4F4F6]">
                 Atpūtas paužu beigu laiki
               </h2>
-              <span className="text-xs font-mono tabular-nums text-[#A1A1AA]">
-                9h atpūtas: {daily.reducedDailyRestsUsed}/3
-              </span>
+              <div className="flex items-center gap-2.5 text-xs font-mono tabular-nums">
+                <span className="text-[#A1A1AA] whitespace-nowrap">
+                  9h atpūtas: {daily.reducedDailyRestsUsed}/3
+                </span>
+                <span className="text-[#3A3A42]" aria-hidden="true">
+                  ·
+                </span>
+                <span
+                  data-testid="extended-10h-counter"
+                  className={`whitespace-nowrap ${
+                    weekly.extended10hDaysUsed >= 2
+                      ? 'text-orange-400 font-semibold'
+                      : 'text-[#A1A1AA]'
+                  }`}
+                >
+                  10h dienas: {weekly.extended10hDaysUsed}/2
+                </span>
+              </div>
             </div>
             <p className="text-xs text-[#A1A1AA]">
               Precīzi 9h, 11h, 24h un 45h atpūtas sliekšņi no sākuma laika
@@ -122,14 +137,29 @@ export const EuRegulationCards: React.FC<EuRegulationCardsProps> = ({
           aria-label="Ikdienas darba logs"
           className="rounded-2xl bg-[#1C1C1C] border border-[#2E2E34] p-5 flex flex-col justify-between gap-4"
         >
-          <div className="space-y-1">
-            <div className="flex items-baseline justify-between gap-2">
+          <div className="space-y-1.5">
+            <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
               <h2 className="text-base font-semibold text-[#F4F4F6]">
                 Ikdienas darba logs
               </h2>
-              <span className="text-xs font-mono tabular-nums text-[#A1A1AA]">
-                9h atpūtas: {daily.reducedDailyRestsUsed}/3
-              </span>
+              <div className="flex items-center gap-2.5 text-xs font-mono tabular-nums">
+                <span className="text-[#A1A1AA] whitespace-nowrap">
+                  9h atpūtas: {daily.reducedDailyRestsUsed}/3
+                </span>
+                <span className="text-[#3A3A42]" aria-hidden="true">
+                  ·
+                </span>
+                <span
+                  data-testid="extended-10h-counter"
+                  className={`whitespace-nowrap ${
+                    weekly.extended10hDaysUsed >= 2
+                      ? 'text-orange-400 font-semibold'
+                      : 'text-[#A1A1AA]'
+                  }`}
+                >
+                  10h dienas: {weekly.extended10hDaysUsed}/2
+                </span>
+              </div>
             </div>
             <p className="text-xs text-[#A1A1AA]">
               ES 561/2006 dienas darba laika un atpūtas orientieris
@@ -268,6 +298,52 @@ export const EuRegulationCards: React.FC<EuRegulationCardsProps> = ({
               </strong>
             </span>
             <span className="font-mono tabular-nums">{workDayProgressPct}%</span>
+          </div>
+
+          {/* Weekly EU limits summary: 9h reduced rests & 10h extended driving days */}
+          <div
+            data-testid="weekly-limits-row"
+            className="grid grid-cols-2 gap-2 pt-1.5"
+          >
+            <div className="rounded-xl bg-[#242428] border border-[#2E2E34] px-3 py-2 flex items-center justify-between gap-2 text-xs">
+              <span className="text-[#A1A1AA] truncate">9h atpūtas</span>
+              <span
+                className={`font-mono tabular-nums font-semibold whitespace-nowrap ${
+                  daily.reducedDailyRestsUsed >= 3
+                    ? 'text-orange-400'
+                    : 'text-[#F4F4F6]'
+                }`}
+              >
+                {daily.reducedDailyRestsUsed}/3
+              </span>
+            </div>
+            <div
+              data-testid="weekly-10h-capsule"
+              className={`rounded-xl border px-3 py-2 flex items-center justify-between gap-2 text-xs ${
+                weekly.extended10hDaysUsed >= 2
+                  ? 'bg-orange-500/10 border-orange-500/40'
+                  : 'bg-[#242428] border-[#2E2E34]'
+              }`}
+            >
+              <span
+                className={`truncate ${
+                  weekly.extended10hDaysUsed >= 2
+                    ? 'text-orange-300'
+                    : 'text-[#A1A1AA]'
+                }`}
+              >
+                10h dienas
+              </span>
+              <span
+                className={`font-mono tabular-nums font-semibold whitespace-nowrap ${
+                  weekly.extended10hDaysUsed >= 2
+                    ? 'text-orange-400'
+                    : 'text-[#F4F4F6]'
+                }`}
+              >
+                {weekly.extended10hDaysUsed}/2
+              </span>
+            </div>
           </div>
         </div>
 

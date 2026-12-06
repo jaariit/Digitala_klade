@@ -214,12 +214,19 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
                         className="w-full text-left rounded-xl bg-[#242428] border border-[#2E2E34] hover:border-amber-500 px-3.5 py-3 flex items-center justify-between gap-3 transition-colors"
                       >
                         <div className="min-w-0 space-y-0.5">
-                          <div className="text-sm font-medium text-[#F4F4F6] font-mono tabular-nums truncate">
-                            {formatDateShort(shift.startTime)} ({formatTimeHM(shift.startTime)}
-                            {shift.endTime ? `–${formatTimeHM(shift.endTime)}` : '–aktīva'}) ·{' '}
-                            <span className="text-[#A1A1AA] font-normal">
-                              {formatDurationHM(durMs)}
+                          <div className="flex items-center gap-1.5 text-sm font-medium text-[#F4F4F6] font-mono tabular-nums truncate">
+                            <span className="truncate">
+                              {formatDateShort(shift.startTime)} ({formatTimeHM(shift.startTime)}
+                              {shift.endTime ? `–${formatTimeHM(shift.endTime)}` : '–aktīva'}) ·{' '}
+                              <span className="text-[#A1A1AA] font-normal">
+                                {formatDurationHM(durMs)}
+                              </span>
                             </span>
+                            {shift.isExtended10h && (
+                              <span className="px-1.5 py-0.5 rounded-md bg-orange-500/15 border border-orange-500/40 text-orange-400 text-[10px] font-mono font-semibold leading-none shrink-0">
+                                10h
+                              </span>
+                            )}
                           </div>
                           <div className="text-xs text-[#A1A1AA] font-mono tabular-nums truncate">
                             {shift.truckPlate} / {shift.trailerPlate || 'bez piekabes'} · Odo{' '}
