@@ -1,0 +1,925 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  ChevronLeft,
+  ChevronRight,
+  ExternalLink,
+  Pencil,
+  Route,
+  Ship,
+  Trash2,
+} from 'lucide-react';
+import type {
+  FuelLog,
+  GpsMark,
+  RestPeriod,
+  RestType,
+  Shift,
+} from '../types/models';
+import {
+  FERRY_EU_RULE_HINT,
+  REST_TYPE_LABELS,
+} from '../types/models';
+import {
+  buildGoogleMapsUrl,
+  formatCoords,
+  formatDateShort,
+  formatDurationHM,
+  formatTimeHM,
+  fromDateTimeLocalValue,
+  getLatvianMonthName,
+  getLatvianWeekdayShortHeaders,
+  toDateTimeLocalValue,
+  toLocalDateKey,
+} from '../utils/dateTime';
+import type { WeeklyRestStatus } from '../utils/euRules';
+import { isWeeklyRestPeriod } from '../utils/euRules';
+import { filterGpsMarksForShift } from '../utils/routing';
+import { applyFerryNoteSync } from '../utils/stateOperations';
+import { LightLeafletMap, type MapRouteInfo } from './LightLeafletMap';
+import { Modal } from './Modal';
+
+export interface CalendarDateJump {
+  dateKey: string;
+  nonce: number;
+}
+
+const ShiftCalendarMiniMap: React.FC<{
+  shift: Shift;
+  gpsMarks: GpsMark[];
+  nowMs: number;
+}> = ({ shift, gpsMarks, nowMs }) => {
+  const [routeInfo, setRouteInfo] = useState<MapRouteInfo>({
+    status: 'idle',
+    distanceKm: null,
+  });
+  const shiftMarks = useMemo(
+    () => filterGpsMarksForShift(shift, gpsMarks, nowMs),
+    [shift, gpsMarks, nowMs]
+  );
+
+  return (
+    <div className="space-y-2.5 pt-2 border-t border-[#2E2E34]">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
+        {shift.startLocation && (
+          <a
+            href={buildGoogleMapsUrl(
+              shift.startLocation.lat,
+              shift.startLocation.lng
+            )}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-emerald-400 hover:underline inline-flex items-center gap-1 font-mono tabular-nums"
+          >
+            S: {formatCoords(shift.startLocation.lat, shift.startLocation.lng)}
+            <ExternalLink className="w-3 h-3" />
+          </a>
+        )}
+        {shift.endLocation && (
+          <a
+            href={buildGoogleMapsUrl(
+              shift.endLocation.lat,
+              shift.endLocation.lng
+            )}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-red-400 hover:underline inline-flex items-center gap-1 font-mono tabular-nums"
+          >
+            B: {formatCoords(shift.endLocation.lat, shift.endLocation.lng)}
+            <ExternalLink className="w-3 h-3" />
+          </a>
+        )}
+        {shift.startLocation && shift.endLocation && (
+          <span className="inline-flex items-center gap-1 text-sky-400 font-mono tabular-nums">
+            <Route className="w-3.5 h-3.5 shrink-0" />
+            {routeInfo.status === 'osrm' && routeInfo.distanceKm !== null
+              ? `Pa ceļu: ~${routeInfo.distanceKm} km`
+              : routeInfo.status === 'loading'
+              ? 'Aprēķina ceļu...'
+              : 'Tiešā līnija'}
+          </span>
+        )}
+      </div>
+      <LightLeafletMap
+        shift={shift}
+        gpsMarks={shiftMarks}
+        heightClass="h-[190px]"
+        onRouteInfoChange={setRouteInfo}
+      />
+    </div>
+  );
+};
+
+interface CalendarTabViewProps {
+  shifts: Shift[];
+  rests: RestPeriod[];
+  gpsMarks: GpsMark[];
+  fuelLogs: FuelLog[];
+  fuelTrackingEnabled: boolean;
+  weeklyStatus: WeeklyRestStatus;
+  selectedDateJump?: CalendarDateJump | null;
+  nowMs: number;
+  onUpdateShift: (
+    shiftId: string,
+    updates: {
+      startTime: string;
+      endTime: string | null;
+      truckPlate: string;
+      trailerPlate: string;
+      startOdometer: number;
+      endOdometer: number | null;
+      notes: string;
+    }
+  ) => string | null;
+  onDeleteShift: (shiftId: string) => void;
+  onUpdateRest: (
+    restId: string,
+    updates: {
+      startTime: string;
+      endTime: string | null;
+      type: RestType;
+      notes: string;
+      isFerry: boolean;
+    }
+  ) => string | null;
+  onDeleteFuel: (fuelId: string) => void;
+}
+
+export const CalendarTabView: React.FC<CalendarTabViewProps> = ({
+  shifts,
+  rests,
+  gpsMarks,
+  fuelLogs,
+  fuelTrackingEnabled,
+  weeklyStatus,
+  selectedDateJump,
+  nowMs,
+  onUpdateShift,
+  onDeleteShift,
+  onUpdateRest,
+  onDeleteFuel,
+}) => {
+  const today = new Date(nowMs);
+  const initialDateParts = selectedDateJump
+    ? selectedDateJump.dateKey.split('-').map(Number)
+    : null;
+  const [viewYear, setViewYear] = useState(
+    initialDateParts?.[0] || today.getFullYear()
+  );
+  const [viewMonth, setViewMonth] = useState(
+    initialDateParts?.[1] ? initialDateParts[1] - 1 : today.getMonth()
+  );
+  const [selectedDayKey, setSelectedDayKey] = useState<string>(
+    selectedDateJump?.dateKey || toLocalDateKey(today)
+  );
+
+  useEffect(() => {
+    if (!selectedDateJump) return;
+    const [y, m] = selectedDateJump.dateKey.split('-').map(Number);
+    if (y && m) {
+      setViewYear(y);
+      setViewMonth(m - 1);
+      setSelectedDayKey(selectedDateJump.dateKey);
+    }
+  }, [selectedDateJump]);
+
+  // Edit modals state
+  const [editingShift, setEditingShift] = useState<Shift | null>(null);
+  const [editingRest, setEditingRest] = useState<RestPeriod | null>(null);
+  const [editError, setEditError] = useState('');
+
+  // Shift edit form fields
+  const [sStart, setSStart] = useState('');
+  const [sEnd, setSEnd] = useState('');
+  const [sTruck, setSTruck] = useState('');
+  const [sTrailer, setSTrailer] = useState('');
+  const [sStartOdo, setSStartOdo] = useState('');
+  const [sEndOdo, setSEndOdo] = useState('');
+  const [sNotes, setSNotes] = useState('');
+
+  // Rest edit form fields
+  const [rStart, setRStart] = useState('');
+  const [rEnd, setREnd] = useState('');
+  const [rType, setRType] = useState<RestType>('daily');
+  const [rNotes, setRNotes] = useState('');
+  const [rIsFerry, setRIsFerry] = useState(false);
+
+  const openShiftEditor = (shift: Shift) => {
+    setEditingShift(shift);
+    setSStart(toDateTimeLocalValue(shift.startTime));
+    setSEnd(shift.endTime ? toDateTimeLocalValue(shift.endTime) : '');
+    setSTruck(shift.truckPlate);
+    setSTrailer(shift.trailerPlate);
+    setSStartOdo(String(shift.startOdometer));
+    setSEndOdo(shift.endOdometer !== null ? String(shift.endOdometer) : '');
+    setSNotes(shift.notes);
+    setEditError('');
+  };
+
+  const openRestEditor = (rest: RestPeriod) => {
+    setEditingRest(rest);
+    setRStart(toDateTimeLocalValue(rest.startTime));
+    setREnd(rest.endTime ? toDateTimeLocalValue(rest.endTime) : '');
+    setRType(rest.type);
+    setRNotes(rest.notes);
+    setRIsFerry(Boolean(rest.isFerry));
+    setEditError('');
+  };
+
+  // Build day markers lookup
+  const calendarDays = useMemo(() => {
+    const firstOfMonth = new Date(viewYear, viewMonth, 1);
+    const startWeekday = (firstOfMonth.getDay() + 6) % 7; // 0 = Monday
+    const daysInMonth = new Date(viewYear, viewMonth + 1, 0).getDate();
+
+    const cells: Array<{ date: Date; key: string; inMonth: boolean }> = [];
+
+    for (let i = startWeekday - 1; i >= 0; i--) {
+      const d = new Date(viewYear, viewMonth, -i);
+      cells.push({ date: d, key: toLocalDateKey(d), inMonth: false });
+    }
+    for (let day = 1; day <= daysInMonth; day++) {
+      const d = new Date(viewYear, viewMonth, day);
+      cells.push({ date: d, key: toLocalDateKey(d), inMonth: true });
+    }
+    while (cells.length % 7 !== 0) {
+      const nextDay = cells.length - startWeekday - daysInMonth + 1;
+      const d = new Date(viewYear, viewMonth + 1, nextDay);
+      cells.push({ date: d, key: toLocalDateKey(d), inMonth: false });
+    }
+    return cells;
+  }, [viewYear, viewMonth]);
+
+  const workDaySet = useMemo(() => {
+    const set = new Set<string>();
+    for (const s of shifts) {
+      set.add(toLocalDateKey(s.startTime));
+      if (s.endTime) set.add(toLocalDateKey(s.endTime));
+    }
+    return set;
+  }, [shifts]);
+
+  const weeklyRestDayMap = useMemo(() => {
+    const map = new Map<string, '24' | '45'>();
+    for (const r of rests) {
+      if (!isWeeklyRestPeriod(r, nowMs)) continue;
+      const start = new Date(r.startTime);
+      const end = r.endTime ? new Date(r.endTime) : new Date(nowMs);
+      const label: '24' | '45' =
+        r.type === 'weekly_45' || end.getTime() - start.getTime() >= 45 * 3600_000
+          ? '45'
+          : '24';
+      const cursor = new Date(start.getFullYear(), start.getMonth(), start.getDate());
+      const limit = new Date(end.getFullYear(), end.getMonth(), end.getDate());
+      while (cursor <= limit) {
+        map.set(toLocalDateKey(cursor), label);
+        cursor.setDate(cursor.getDate() + 1);
+      }
+    }
+    return map;
+  }, [rests, nowMs]);
+
+  const isInActiveWorkWeek = (date: Date): boolean => {
+    if (!weeklyStatus.workWeekStartIso) return false;
+    const start = new Date(weeklyStatus.workWeekStartIso);
+    const dayStart = new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+    const weekStartDay = new Date(
+      start.getFullYear(),
+      start.getMonth(),
+      start.getDate()
+    ).getTime();
+    const todayStart = new Date(
+      today.getFullYear(),
+      today.getMonth(),
+      today.getDate()
+    ).getTime();
+    return dayStart >= weekStartDay && dayStart <= todayStart;
+  };
+
+  // Records for selected day
+  const dayShifts = useMemo(
+    () =>
+      shifts
+        .filter(
+          (s) =>
+            toLocalDateKey(s.startTime) === selectedDayKey ||
+            (s.endTime !== null && toLocalDateKey(s.endTime) === selectedDayKey)
+        )
+        .sort((a, b) => new Date(a.startTime).getTime() - new Date(b.startTime).getTime()),
+    [shifts, selectedDayKey]
+  );
+
+  const dayRests = useMemo(
+    () =>
+      rests
+        .filter((r) => {
+          const startKey = toLocalDateKey(r.startTime);
+          const endKey = r.endTime ? toLocalDateKey(r.endTime) : toLocalDateKey(today);
+          return selectedDayKey >= startKey && selectedDayKey <= endKey;
+        })
+        .sort((a, b) => new Date(a.startTime).getTime() - new Date(b.startTime).getTime()),
+    [rests, selectedDayKey, today]
+  );
+
+  const dayFuel = useMemo(
+    () => fuelLogs.filter((f) => toLocalDateKey(f.dateTime) === selectedDayKey),
+    [fuelLogs, selectedDayKey]
+  );
+
+  const selectedDateDisplay = useMemo(() => {
+    const [y, m, d] = selectedDayKey.split('-').map(Number);
+    return formatDateShort(new Date(y, (m || 1) - 1, d || 1));
+  }, [selectedDayKey]);
+
+  const prevMonth = () => {
+    if (viewMonth === 0) {
+      setViewYear((y) => y - 1);
+      setViewMonth(11);
+    } else {
+      setViewMonth((m) => m - 1);
+    }
+  };
+
+  const nextMonth = () => {
+    if (viewMonth === 11) {
+      setViewYear((y) => y + 1);
+      setViewMonth(0);
+    } else {
+      setViewMonth((m) => m + 1);
+    }
+  };
+
+  const handleSaveShiftEdit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingShift) return;
+    const startIso = fromDateTimeLocalValue(sStart);
+    const endIso = sEnd.trim() ? fromDateTimeLocalValue(sEnd) : null;
+    if (!startIso) {
+      setEditError('Nederīgs sākuma laiks.');
+      return;
+    }
+    const err = onUpdateShift(editingShift.id, {
+      startTime: startIso,
+      endTime: endIso,
+      truckPlate: sTruck.trim().toUpperCase(),
+      trailerPlate: sTrailer.trim().toUpperCase(),
+      startOdometer: Number(sStartOdo) || 0,
+      endOdometer: sEndOdo.trim() ? Number(sEndOdo) : null,
+      notes: sNotes.trim(),
+    });
+    if (err) {
+      setEditError(err);
+      return;
+    }
+    setEditingShift(null);
+  };
+
+  const handleSaveRestEdit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingRest) return;
+    const startIso = fromDateTimeLocalValue(rStart);
+    const endIso = rEnd.trim() ? fromDateTimeLocalValue(rEnd) : null;
+    if (!startIso) {
+      setEditError('Nederīgs sākuma laiks.');
+      return;
+    }
+    const err = onUpdateRest(editingRest.id, {
+      startTime: startIso,
+      endTime: endIso,
+      type: rType,
+      notes: rNotes.trim(),
+      isFerry: rIsFerry,
+    });
+    if (err) {
+      setEditError(err);
+      return;
+    }
+    setEditingRest(null);
+  };
+
+  return (
+    <div className="space-y-5">
+      <div>
+        <h1 className="text-xl font-bold text-[#F4F4F6]">Kalendārs un dienas pārskats</h1>
+        <p className="text-xs text-[#A1A1AA] mt-0.5">
+          Darba dienas, iknedēļas atpūtas (24h/45h) un aktīvās darba nedēļas periods
+        </p>
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+        {/* Monthly Calendar Grid */}
+        <section className="lg:col-span-6 rounded-2xl bg-[#1C1C1C] border border-[#2E2E34] p-4 sm:p-5 space-y-4">
+          <div className="flex items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={prevMonth}
+              aria-label="Iepriekšējais mēnesis"
+              className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl bg-[#242428] border border-[#2E2E34] text-[#F4F4F6] hover:bg-[#2E2E34]"
+            >
+              <ChevronLeft className="w-5 h-5" />
+            </button>
+            <h2 className="text-base font-semibold text-[#F4F4F6]">
+              {getLatvianMonthName(viewMonth)} {viewYear}
+            </h2>
+            <button
+              type="button"
+              onClick={nextMonth}
+              aria-label="Nākamais mēnesis"
+              className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl bg-[#242428] border border-[#2E2E34] text-[#F4F4F6] hover:bg-[#2E2E34]"
+            >
+              <ChevronRight className="w-5 h-5" />
+            </button>
+          </div>
+
+          <div className="grid grid-cols-7 gap-1 text-center">
+            {getLatvianWeekdayShortHeaders().map((w) => (
+              <div key={w} className="text-xs font-medium text-[#71717A] py-1">
+                {w}
+              </div>
+            ))}
+
+            {calendarDays.map((cell) => {
+              const isSelected = cell.key === selectedDayKey;
+              const isToday = cell.key === toLocalDateKey(today);
+              const hasWork = workDaySet.has(cell.key);
+              const weeklyRest = weeklyRestDayMap.get(cell.key);
+              const inActiveWeek = isInActiveWorkWeek(cell.date);
+
+              return (
+                <button
+                  key={cell.key}
+                  type="button"
+                  onClick={() => setSelectedDayKey(cell.key)}
+                  aria-label={`${cell.date.getDate()}. ${getLatvianMonthName(cell.date.getMonth())}${
+                    hasWork ? ', darba diena' : ''
+                  }${weeklyRest ? `, iknedēļas atpūta ${weeklyRest}h` : ''}`}
+                  aria-pressed={isSelected}
+                  className={`min-h-[48px] rounded-xl p-1 flex flex-col items-center justify-center gap-0.5 text-sm font-mono tabular-nums transition-colors border ${
+                    isSelected
+                      ? 'bg-amber-500 text-[#151419] border-amber-400 font-bold'
+                      : weeklyRest
+                      ? 'bg-sky-500/15 text-sky-300 border-sky-500/35'
+                      : inActiveWeek && hasWork
+                      ? 'bg-emerald-500/15 text-[#F4F4F6] border-emerald-500/35'
+                      : hasWork
+                      ? 'bg-[#242428] text-[#F4F4F6] border-[#2E2E34]'
+                      : inActiveWeek
+                      ? 'bg-[#242428]/50 text-[#F4F4F6] border-[#2E2E34]'
+                      : 'bg-transparent border-transparent text-[#A1A1AA] hover:bg-[#242428]'
+                  } ${!cell.inMonth ? 'opacity-35' : ''} ${
+                    isToday && !isSelected ? 'ring-1 ring-amber-500/70' : ''
+                  }`}
+                >
+                  <span>{cell.date.getDate()}</span>
+                  <span className="text-[10px] leading-none font-sans font-medium">
+                    {weeklyRest ? `${weeklyRest}h` : hasWork ? 'Darbs' : ''}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Compact Legend */}
+          <div className="pt-3 border-t border-[#2E2E34] flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-[#A1A1AA]">
+            <span className="inline-flex items-center gap-1.5">
+              <span className="w-3 h-3 rounded bg-emerald-500/30 border border-emerald-500/60" />
+              Darba diena (aktīvā nedēļa)
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="w-3 h-3 rounded bg-sky-500/25 border border-sky-500/50" />
+              Iknedēļas atpūta (24h/45h)
+            </span>
+          </div>
+        </section>
+
+        {/* Compact Day Overview Panel */}
+        <section
+          aria-label="Dienas pārskats"
+          className="lg:col-span-6 rounded-2xl bg-[#1C1C1C] border border-[#2E2E34] p-4 sm:p-5 space-y-4"
+        >
+          <div className="flex items-baseline justify-between gap-2 pb-3 border-b border-[#2E2E34]">
+            <h2 className="text-base font-semibold text-[#F4F4F6]">
+              Dienas pārskats · <span className="font-mono tabular-nums">{selectedDateDisplay}</span>
+            </h2>
+            <span className="text-xs text-[#A1A1AA] font-mono tabular-nums">
+              {dayShifts.length} maiņas
+              {fuelTrackingEnabled ? ` · ${dayFuel.length} uzpildes` : ''}
+            </span>
+          </div>
+
+          {dayShifts.length === 0 &&
+          dayRests.length === 0 &&
+          (!fuelTrackingEnabled || dayFuel.length === 0) ? (
+            <p className="py-6 text-sm text-[#A1A1AA] text-center">
+              Šajā datumā nav reģistrētu maiņu vai atpūtas ierakstu.
+            </p>
+          ) : (
+            <div className="space-y-4">
+              {/* Shifts on selected day */}
+              {dayShifts.map((shift) => {
+                const durMs =
+                  (shift.endTime ? new Date(shift.endTime).getTime() : nowMs) -
+                  new Date(shift.startTime).getTime();
+                return (
+                  <div
+                    key={shift.id}
+                    className="rounded-xl bg-[#242428] p-4 space-y-3"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <div className="text-sm font-semibold text-[#F4F4F6] font-mono tabular-nums">
+                          {formatTimeHM(shift.startTime)} —{' '}
+                          {shift.endTime ? formatTimeHM(shift.endTime) : 'aktīva'}{' '}
+                          <span className="text-[#A1A1AA] font-normal">
+                            ({formatDurationHM(durMs)})
+                          </span>
+                        </div>
+                        <div className="text-xs text-[#A1A1AA] mt-0.5 font-mono tabular-nums">
+                          {shift.truckPlate} / {shift.trailerPlate || 'bez piekabes'} ·{' '}
+                          <strong className="text-emerald-400">
+                            {shift.distanceDriven !== null
+                              ? `${shift.distanceDriven} km`
+                              : 'procesā'}
+                          </strong>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => openShiftEditor(shift)}
+                          aria-label={`Rediģēt maiņu ${formatTimeHM(shift.startTime)}`}
+                          className="min-h-[38px] px-3 rounded-lg bg-[#1C1C1C] border border-[#2E2E34] hover:border-amber-500 text-xs font-medium text-[#F4F4F6] inline-flex items-center gap-1.5"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                          Rediģēt
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onDeleteShift(shift.id)}
+                          aria-label={`Dzēst maiņu ${formatTimeHM(shift.startTime)}`}
+                          className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-lg bg-[#1C1C1C] border border-[#2E2E34] text-[#A1A1AA] hover:text-red-400"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="text-xs font-mono tabular-nums text-[#A1A1AA]">
+                      Odometrs: {shift.startOdometer.toLocaleString('lv-LV')} →{' '}
+                      {shift.endOdometer !== null
+                        ? shift.endOdometer.toLocaleString('lv-LV')
+                        : '—'}{' '}
+                      km
+                    </div>
+
+                    {shift.notes && (
+                      <p className="text-xs text-[#F4F4F6]">{shift.notes}</p>
+                    )}
+
+                    {/* Start / End Coordinates + Embedded Light OSRM Mini-Map */}
+                    {(shift.startLocation || shift.endLocation) && (
+                      <ShiftCalendarMiniMap
+                        shift={shift}
+                        gpsMarks={gpsMarks}
+                        nowMs={nowMs}
+                      />
+                    )}
+                  </div>
+                );
+              })}
+
+              {/* Rest periods on selected day */}
+              {dayRests.length > 0 && (
+                <div className="space-y-2">
+                  <div className="text-xs font-semibold text-[#A1A1AA]">Atpūtas periodi</div>
+                  {dayRests.map((rest) => {
+                    const durMs =
+                      (rest.endTime ? new Date(rest.endTime).getTime() : nowMs) -
+                      new Date(rest.startTime).getTime();
+                    return (
+                      <div
+                        key={rest.id}
+                        className="rounded-xl bg-[#242428] px-3.5 py-3 flex items-center justify-between gap-2"
+                      >
+                        <div className="min-w-0 space-y-0.5">
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs font-semibold text-sky-400">
+                            <span>{REST_TYPE_LABELS[rest.type]}</span>
+                            {rest.isFerry && (
+                              <span className="inline-flex items-center gap-1 text-amber-300 font-medium">
+                                <Ship className="w-3.5 h-3.5" />
+                                Prāmis / vilciens
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-xs font-mono tabular-nums text-[#A1A1AA]">
+                            {formatTimeHM(rest.startTime)} —{' '}
+                            {rest.endTime ? formatTimeHM(rest.endTime) : 'aktīva'} (
+                            {formatDurationHM(durMs)})
+                          </div>
+                          {rest.notes && (
+                            <div className="text-xs text-[#A1A1AA] truncate">
+                              {rest.notes}
+                            </div>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => openRestEditor(rest)}
+                          aria-label={`Rediģēt atpūtu ${formatTimeHM(rest.startTime)}`}
+                          className="min-h-[38px] px-3 rounded-lg bg-[#1C1C1C] border border-[#2E2E34] hover:border-amber-500 text-xs font-medium text-[#F4F4F6] inline-flex items-center gap-1.5 shrink-0"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                          Rediģēt
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              {/* Fuel Logs on selected day (only when fuel tracking is enabled) */}
+              {fuelTrackingEnabled && dayFuel.length > 0 && (
+                <div className="space-y-2">
+                  <div className="text-xs font-semibold text-[#A1A1AA]">Degvielas uzpildes</div>
+                  {dayFuel.map((fuel) => (
+                    <div
+                      key={fuel.id}
+                      className="rounded-xl bg-[#242428] px-3.5 py-3 flex items-center justify-between gap-2"
+                    >
+                      <div className="min-w-0 text-xs space-y-0.5">
+                        <div className="font-mono tabular-nums text-[#F4F4F6] font-semibold">
+                          {fuel.liters} L dīzelis
+                          {fuel.totalCost !== null ? ` · ${fuel.totalCost.toFixed(2)} €` : ''}
+                          {fuel.adBlueLiters !== null ? ` · AdBlue ${fuel.adBlueLiters} L` : ''}
+                        </div>
+                        <div className="text-[#A1A1AA] font-mono tabular-nums">
+                          {formatTimeHM(fuel.dateTime)} · {fuel.truckPlate} ·{' '}
+                          {fuel.odometer.toLocaleString('lv-LV')} km
+                          {fuel.notes ? ` · ${fuel.notes}` : ''}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => onDeleteFuel(fuel.id)}
+                        aria-label={`Dzēst uzpildi ${fuel.liters} L`}
+                        className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-lg bg-[#1C1C1C] border border-[#2E2E34] text-[#A1A1AA] hover:text-red-400 shrink-0"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </section>
+      </div>
+
+      {/* Edit Shift Modal (with Smart Time Correction) */}
+      <Modal
+        isOpen={Boolean(editingShift)}
+        onClose={() => setEditingShift(null)}
+        title="Rediģēt maiņu"
+        subtitle="Laika izmaiņas automātiski izlīdzinās blakus esošās atpūtas"
+      >
+        <form onSubmit={handleSaveShiftEdit} className="space-y-3.5">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label htmlFor="edit-s-start" className="block text-xs text-[#A1A1AA] mb-1">
+                Sākuma laiks
+              </label>
+              <input
+                id="edit-s-start"
+                type="datetime-local"
+                value={sStart}
+                onChange={(e) => setSStart(e.target.value)}
+                className="w-full min-h-[44px] px-3 rounded-xl bg-[#242428] border border-[#2E2E34] text-[#F4F4F6] font-mono text-sm"
+                required
+              />
+            </div>
+            <div>
+              <label htmlFor="edit-s-end" className="block text-xs text-[#A1A1AA] mb-1">
+                Beigu laiks (tukšs = aktīva)
+              </label>
+              <input
+                id="edit-s-end"
+                type="datetime-local"
+                value={sEnd}
+                onChange={(e) => setSEnd(e.target.value)}
+                className="w-full min-h-[44px] px-3 rounded-xl bg-[#242428] border border-[#2E2E34] text-[#F4F4F6] font-mono text-sm"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label htmlFor="edit-s-truck" className="block text-xs text-[#A1A1AA] mb-1">
+                Vilcējs
+              </label>
+              <input
+                id="edit-s-truck"
+                type="text"
+                value={sTruck}
+                onChange={(e) => setSTruck(e.target.value.toUpperCase())}
+                className="w-full min-h-[44px] px-3 rounded-xl bg-[#242428] border border-[#2E2E34] text-[#F4F4F6] font-mono uppercase text-sm"
+              />
+            </div>
+            <div>
+              <label htmlFor="edit-s-trailer" className="block text-xs text-[#A1A1AA] mb-1">
+                Piekabe
+              </label>
+              <input
+                id="edit-s-trailer"
+                type="text"
+                value={sTrailer}
+                onChange={(e) => setSTrailer(e.target.value.toUpperCase())}
+                className="w-full min-h-[44px] px-3 rounded-xl bg-[#242428] border border-[#2E2E34] text-[#F4F4F6] font-mono uppercase text-sm"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label htmlFor="edit-s-odo1" className="block text-xs text-[#A1A1AA] mb-1">
+                Sākuma odometrs
+              </label>
+              <input
+                id="edit-s-odo1"
+                type="number"
+                value={sStartOdo}
+                onChange={(e) => setSStartOdo(e.target.value)}
+                className="w-full min-h-[44px] px-3 rounded-xl bg-[#242428] border border-[#2E2E34] text-[#F4F4F6] font-mono text-sm"
+              />
+            </div>
+            <div>
+              <label htmlFor="edit-s-odo2" className="block text-xs text-[#A1A1AA] mb-1">
+                Beigu odometrs
+              </label>
+              <input
+                id="edit-s-odo2"
+                type="number"
+                value={sEndOdo}
+                onChange={(e) => setSEndOdo(e.target.value)}
+                className="w-full min-h-[44px] px-3 rounded-xl bg-[#242428] border border-[#2E2E34] text-[#F4F4F6] font-mono text-sm"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label htmlFor="edit-s-notes" className="block text-xs text-[#A1A1AA] mb-1">
+              Piezīmes
+            </label>
+            <input
+              id="edit-s-notes"
+              type="text"
+              value={sNotes}
+              onChange={(e) => setSNotes(e.target.value)}
+              className="w-full min-h-[44px] px-3 rounded-xl bg-[#242428] border border-[#2E2E34] text-[#F4F4F6] text-sm"
+            />
+          </div>
+
+          {editError && <p className="text-sm text-red-400">{editError}</p>}
+
+          <div className="flex justify-end gap-2.5 pt-2">
+            <button
+              type="button"
+              onClick={() => setEditingShift(null)}
+              className="min-h-[46px] px-4 rounded-xl bg-[#242428] text-sm text-[#F4F4F6]"
+            >
+              Atcelt
+            </button>
+            <button
+              type="submit"
+              className="min-h-[46px] px-5 rounded-xl bg-amber-500 hover:bg-amber-400 text-[#151419] text-sm font-semibold"
+            >
+              Saglabāt
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Edit Rest Modal (with Smart Time Correction) */}
+      <Modal
+        isOpen={Boolean(editingRest)}
+        onClose={() => setEditingRest(null)}
+        title="Rediģēt atpūtu"
+        subtitle="Laika izmaiņas automātiski izlīdzinās blakus esošās maiņas"
+      >
+        <form onSubmit={handleSaveRestEdit} className="space-y-3.5">
+          <div>
+            <label htmlFor="edit-r-type" className="block text-xs text-[#A1A1AA] mb-1">
+              Atpūtas veids
+            </label>
+            <select
+              id="edit-r-type"
+              value={rType}
+              onChange={(e) => setRType(e.target.value as RestType)}
+              className="w-full min-h-[44px] px-3 rounded-xl bg-[#242428] border border-[#2E2E34] text-[#F4F4F6] text-sm"
+            >
+              <option value="daily">Ikdienas atpūta</option>
+              <option value="weekly_24">Iknedēļas atpūta (24h)</option>
+              <option value="weekly_45">Iknedēļas atpūta (45h)</option>
+            </select>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label htmlFor="edit-r-start" className="block text-xs text-[#A1A1AA] mb-1">
+                Sākuma laiks
+              </label>
+              <input
+                id="edit-r-start"
+                type="datetime-local"
+                value={rStart}
+                onChange={(e) => setRStart(e.target.value)}
+                className="w-full min-h-[44px] px-3 rounded-xl bg-[#242428] border border-[#2E2E34] text-[#F4F4F6] font-mono text-sm"
+                required
+              />
+            </div>
+            <div>
+              <label htmlFor="edit-r-end" className="block text-xs text-[#A1A1AA] mb-1">
+                Beigu laiks (tukšs = aktīva)
+              </label>
+              <input
+                id="edit-r-end"
+                type="datetime-local"
+                value={rEnd}
+                onChange={(e) => setREnd(e.target.value)}
+                className="w-full min-h-[44px] px-3 rounded-xl bg-[#242428] border border-[#2E2E34] text-[#F4F4F6] font-mono text-sm"
+              />
+            </div>
+          </div>
+
+          {/* Ferry / Train Rest Toggle inside Edit Rest Modal */}
+          <div className="rounded-xl bg-[#242428] p-3.5 space-y-2">
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2 min-w-0">
+                <Ship className={`w-4 h-4 shrink-0 ${rIsFerry ? 'text-sky-400' : 'text-[#A1A1AA]'}`} />
+                <span className="text-sm font-medium text-[#F4F4F6]">
+                  Atpūta uz prāmja / vilciena
+                </span>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={rIsFerry}
+                aria-label="Atpūta uz prāmja / vilciena"
+                onClick={() => {
+                  const nextVal = !rIsFerry;
+                  setRIsFerry(nextVal);
+                  setRNotes((prev) => applyFerryNoteSync(prev, nextVal));
+                }}
+                className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full border transition-colors ${
+                  rIsFerry
+                    ? 'bg-sky-500 border-sky-400'
+                    : 'bg-[#151419] border-[#2E2E34]'
+                }`}
+              >
+                <span
+                  className={`inline-block h-5 w-5 rounded-full bg-[#F4F4F6] transition-transform ${
+                    rIsFerry ? 'translate-x-6' : 'translate-x-1'
+                  }`}
+                />
+              </button>
+            </div>
+            {rIsFerry && (
+              <p className="text-xs text-sky-300 leading-relaxed">
+                {FERRY_EU_RULE_HINT}
+              </p>
+            )}
+          </div>
+
+          <div>
+            <label htmlFor="edit-r-notes" className="block text-xs text-[#A1A1AA] mb-1">
+              Piezīmes
+            </label>
+            <input
+              id="edit-r-notes"
+              type="text"
+              value={rNotes}
+              onChange={(e) => setRNotes(e.target.value)}
+              className="w-full min-h-[44px] px-3 rounded-xl bg-[#242428] border border-[#2E2E34] text-[#F4F4F6] text-sm"
+            />
+          </div>
+
+          {editError && <p className="text-sm text-red-400">{editError}</p>}
+
+          <div className="flex justify-end gap-2.5 pt-2">
+            <button
+              type="button"
+              onClick={() => setEditingRest(null)}
+              className="min-h-[46px] px-4 rounded-xl bg-[#242428] text-sm text-[#F4F4F6]"
+            >
+              Atcelt
+            </button>
+            <button
+              type="submit"
+              className="min-h-[46px] px-5 rounded-xl bg-amber-500 hover:bg-amber-400 text-[#151419] text-sm font-semibold"
+            >
+              Saglabāt
+            </button>
+          </div>
+        </form>
+      </Modal>
+    </div>
+  );
+};

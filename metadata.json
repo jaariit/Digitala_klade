@@ -1,0 +1,6 @@
+{
+  "name": "Fūrista Darba Klade",
+  "description": "Offline-first autovadītāja darba, atpūtas, nobraukuma, degvielas, puspiekabju un GPS lokāciju pierakstu PWA lietotne latviešu valodā.",
+  "requestFramePermissions": ["geolocation"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
