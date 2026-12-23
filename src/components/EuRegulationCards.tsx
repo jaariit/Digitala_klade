@@ -1,8 +1,9 @@
-import React from 'react';
-import { Check } from 'lucide-react';
+import React, { useState } from 'react';
+import { Check, ChevronDown, ChevronUp } from 'lucide-react';
 import {
   computeRestThresholds,
   type DailyWindowStatus,
+  type ReducedDailyRestEvent,
   type WeeklyRestStatus,
 } from '../utils/euRules';
 import {
@@ -19,7 +20,58 @@ interface EuRegulationCardsProps {
   nowMs: number;
   manualWeeklyTarget: 'auto' | '24' | '45';
   onChangeWeeklyTarget: (target: 'auto' | '24' | '45') => void;
+  onJumpToCalendarDate?: (dateKey: string) => void;
 }
+
+const Reduced9hBreakdownList: React.FC<{
+  events: ReducedDailyRestEvent[];
+  onSelectDate?: (dateKey: string) => void;
+  testId?: string;
+}> = ({ events, onSelectDate, testId = 'reduced-9h-breakdown' }) => (
+  <div
+    data-testid={testId}
+    className="rounded-xl bg-[#242428] border border-violet-500/30 px-3.5 py-2.5 space-y-1.5"
+  >
+    <div className="text-[11px] font-medium text-violet-300">
+      Saīsinātās 9h atpūtas šajā darba nedēļā (ES 561/2006):
+    </div>
+    {events.length === 0 ? (
+      <div className="text-xs text-[#A1A1AA]">
+        Šajā darba nedēļā vēl nav izmantota neviena 9h atpūta vai &gt;13h maiņa.
+      </div>
+    ) : (
+      <ul className="space-y-1">
+        {events.map((ev) => (
+          <li key={ev.id} className="text-xs flex items-center justify-between gap-2">
+            {onSelectDate ? (
+              <button
+                type="button"
+                onClick={() => onSelectDate(ev.dateKey)}
+                className="w-full text-left flex items-center justify-between gap-2 rounded-lg px-1.5 py-1 -mx-1.5 hover:bg-[#2E2E34]/70 transition-colors"
+              >
+                <span className="font-mono tabular-nums text-[#F4F4F6]">
+                  {ev.summaryText}
+                </span>
+                <span className="px-1.5 py-0.5 rounded bg-violet-500/20 text-violet-300 text-[10px] font-mono font-semibold leading-none shrink-0">
+                  {ev.isShiftOver13h ? '15h / 9h' : '9h'}
+                </span>
+              </button>
+            ) : (
+              <div className="w-full flex items-center justify-between gap-2 py-0.5">
+                <span className="font-mono tabular-nums text-[#F4F4F6]">
+                  {ev.summaryText}
+                </span>
+                <span className="px-1.5 py-0.5 rounded bg-violet-500/20 text-violet-300 text-[10px] font-mono font-semibold leading-none shrink-0">
+                  {ev.isShiftOver13h ? '15h / 9h' : '9h'}
+                </span>
+              </div>
+            )}
+          </li>
+        ))}
+      </ul>
+    )}
+  </div>
+);
 
 export const EuRegulationCards: React.FC<EuRegulationCardsProps> = ({
   daily,
@@ -28,7 +80,11 @@ export const EuRegulationCards: React.FC<EuRegulationCardsProps> = ({
   nowMs,
   manualWeeklyTarget,
   onChangeWeeklyTarget,
+  onJumpToCalendarDate,
 }) => {
+  const [show9hDetails, setShow9hDetails] = useState(false);
+  const [showWeekly9hDetails, setShowWeekly9hDetails] = useState(false);
+
   const workDayClamped = Math.min(6, Math.max(1, weekly.currentWorkDay));
   const workDayProgressPct = Math.min(100, Math.round((workDayClamped / 6) * 100));
 
@@ -36,6 +92,8 @@ export const EuRegulationCards: React.FC<EuRegulationCardsProps> = ({
     daily.mode === 'resting' && activeRestStartIso
       ? computeRestThresholds(activeRestStartIso, nowMs)
       : [];
+
+  const is9hExhausted = daily.reducedDailyRestsUsed >= 3;
 
   return (
     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -46,15 +104,34 @@ export const EuRegulationCards: React.FC<EuRegulationCardsProps> = ({
           data-testid="rest-thresholds-card"
           className="rounded-2xl bg-[#1C1C1C] border border-[#2E2E34] p-5 flex flex-col justify-between gap-4"
         >
-          <div className="space-y-1.5">
-            <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
               <h2 className="text-base font-semibold text-[#F4F4F6]">
                 Atpūtas paužu beigu laiki
               </h2>
-              <div className="flex items-center gap-2.5 text-xs font-mono tabular-nums">
-                <span className="text-[#A1A1AA] whitespace-nowrap">
-                  9h atpūtas: {daily.reducedDailyRestsUsed}/3
-                </span>
+              <div className="flex items-center gap-2 text-xs font-mono tabular-nums">
+                <button
+                  type="button"
+                  data-testid="reduced-9h-trigger"
+                  onClick={() => setShow9hDetails((v) => !v)}
+                  aria-expanded={show9hDetails}
+                  className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 border transition-colors whitespace-nowrap ${
+                    show9hDetails
+                      ? 'bg-violet-500/15 border-violet-500/40 text-violet-300'
+                      : is9hExhausted
+                      ? 'bg-orange-500/10 border-orange-500/40 text-orange-400 font-semibold'
+                      : daily.reducedDailyRestsUsed > 0
+                      ? 'bg-[#242428] border-[#2E2E34] hover:border-violet-500/50 text-violet-300'
+                      : 'bg-[#242428] border-[#2E2E34] hover:border-[#3A3A42] text-[#A1A1AA]'
+                  }`}
+                >
+                  <span>9h atpūtas: {daily.reducedDailyRestsUsed}/3</span>
+                  {show9hDetails ? (
+                    <ChevronUp className="w-3.5 h-3.5 shrink-0" />
+                  ) : (
+                    <ChevronDown className="w-3.5 h-3.5 shrink-0" />
+                  )}
+                </button>
                 <span className="text-[#3A3A42]" aria-hidden="true">
                   ·
                 </span>
@@ -73,6 +150,12 @@ export const EuRegulationCards: React.FC<EuRegulationCardsProps> = ({
             <p className="text-xs text-[#A1A1AA]">
               Precīzi 9h, 11h, 24h un 45h atpūtas sliekšņi no sākuma laika
             </p>
+            {show9hDetails && (
+              <Reduced9hBreakdownList
+                events={daily.reducedDailyRestEvents}
+                onSelectDate={onJumpToCalendarDate}
+              />
+            )}
           </div>
 
           <div className="space-y-3">
@@ -137,15 +220,34 @@ export const EuRegulationCards: React.FC<EuRegulationCardsProps> = ({
           aria-label="Ikdienas darba logs"
           className="rounded-2xl bg-[#1C1C1C] border border-[#2E2E34] p-5 flex flex-col justify-between gap-4"
         >
-          <div className="space-y-1.5">
-            <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
               <h2 className="text-base font-semibold text-[#F4F4F6]">
                 Ikdienas darba logs
               </h2>
-              <div className="flex items-center gap-2.5 text-xs font-mono tabular-nums">
-                <span className="text-[#A1A1AA] whitespace-nowrap">
-                  9h atpūtas: {daily.reducedDailyRestsUsed}/3
-                </span>
+              <div className="flex items-center gap-2 text-xs font-mono tabular-nums">
+                <button
+                  type="button"
+                  data-testid="reduced-9h-trigger"
+                  onClick={() => setShow9hDetails((v) => !v)}
+                  aria-expanded={show9hDetails}
+                  className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 border transition-colors whitespace-nowrap ${
+                    show9hDetails
+                      ? 'bg-violet-500/15 border-violet-500/40 text-violet-300'
+                      : is9hExhausted
+                      ? 'bg-orange-500/10 border-orange-500/40 text-orange-400 font-semibold'
+                      : daily.reducedDailyRestsUsed > 0
+                      ? 'bg-[#242428] border-[#2E2E34] hover:border-violet-500/50 text-violet-300'
+                      : 'bg-[#242428] border-[#2E2E34] hover:border-[#3A3A42] text-[#A1A1AA]'
+                  }`}
+                >
+                  <span>9h atpūtas: {daily.reducedDailyRestsUsed}/3</span>
+                  {show9hDetails ? (
+                    <ChevronUp className="w-3.5 h-3.5 shrink-0" />
+                  ) : (
+                    <ChevronDown className="w-3.5 h-3.5 shrink-0" />
+                  )}
+                </button>
                 <span className="text-[#3A3A42]" aria-hidden="true">
                   ·
                 </span>
@@ -164,6 +266,12 @@ export const EuRegulationCards: React.FC<EuRegulationCardsProps> = ({
             <p className="text-xs text-[#A1A1AA]">
               ES 561/2006 dienas darba laika un atpūtas orientieris
             </p>
+            {show9hDetails && (
+              <Reduced9hBreakdownList
+                events={daily.reducedDailyRestEvents}
+                onSelectDate={onJumpToCalendarDate}
+              />
+            )}
           </div>
 
           {daily.mode === 'working' ? (
@@ -305,18 +413,49 @@ export const EuRegulationCards: React.FC<EuRegulationCardsProps> = ({
             data-testid="weekly-limits-row"
             className="grid grid-cols-2 gap-2 pt-1.5"
           >
-            <div className="rounded-xl bg-[#242428] border border-[#2E2E34] px-3 py-2 flex items-center justify-between gap-2 text-xs">
-              <span className="text-[#A1A1AA] truncate">9h atpūtas</span>
+            <button
+              type="button"
+              data-testid="weekly-9h-capsule"
+              onClick={() => setShowWeekly9hDetails((v) => !v)}
+              aria-expanded={showWeekly9hDetails}
+              className={`rounded-xl border px-3 py-2 flex items-center justify-between gap-2 text-xs transition-colors ${
+                showWeekly9hDetails
+                  ? 'bg-violet-500/15 border-violet-500/40'
+                  : is9hExhausted
+                  ? 'bg-orange-500/10 border-orange-500/40'
+                  : 'bg-[#242428] border-[#2E2E34] hover:border-violet-500/50'
+              }`}
+            >
               <span
-                className={`font-mono tabular-nums font-semibold whitespace-nowrap ${
-                  daily.reducedDailyRestsUsed >= 3
-                    ? 'text-orange-400'
-                    : 'text-[#F4F4F6]'
+                className={`truncate ${
+                  showWeekly9hDetails
+                    ? 'text-violet-300'
+                    : is9hExhausted
+                    ? 'text-orange-300'
+                    : 'text-[#A1A1AA]'
                 }`}
               >
-                {daily.reducedDailyRestsUsed}/3
+                9h atpūtas
               </span>
-            </div>
+              <span className="inline-flex items-center gap-1 whitespace-nowrap">
+                <span
+                  className={`font-mono tabular-nums font-semibold ${
+                    is9hExhausted
+                      ? 'text-orange-400'
+                      : daily.reducedDailyRestsUsed > 0
+                      ? 'text-violet-300'
+                      : 'text-[#F4F4F6]'
+                  }`}
+                >
+                  {daily.reducedDailyRestsUsed}/3
+                </span>
+                {showWeekly9hDetails ? (
+                  <ChevronUp className="w-3.5 h-3.5 text-violet-300" />
+                ) : (
+                  <ChevronDown className="w-3.5 h-3.5 text-[#71717A]" />
+                )}
+              </span>
+            </button>
             <div
               data-testid="weekly-10h-capsule"
               className={`rounded-xl border px-3 py-2 flex items-center justify-between gap-2 text-xs ${
@@ -345,6 +484,14 @@ export const EuRegulationCards: React.FC<EuRegulationCardsProps> = ({
               </span>
             </div>
           </div>
+
+          {showWeekly9hDetails && (
+            <Reduced9hBreakdownList
+              events={daily.reducedDailyRestEvents}
+              onSelectDate={onJumpToCalendarDate}
+              testId="weekly-9h-breakdown"
+            />
+          )}
         </div>
 
         {/* Target weekly rest switcher (24h / 45h) */}

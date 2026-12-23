@@ -1,13 +1,50 @@
 import type { AppSettings, RestPeriod, Shift } from '../types/models';
+import { formatDayMonth, formatDurationHM, toLocalDateKey } from './dateTime';
 
 const HOUR_MS = 3600_000;
 const DAY_MS = 24 * HOUR_MS;
 const MAX_WORK_WEEK_MS = 6 * DAY_MS; // 144 hours between weekly rests (EU 561/2006)
+const ADJACENCY_TOLERANCE_MS = 10 * 60_000; // 10 min tolerance when matching adjacent shift/rest boundaries
+
+export type ReducedDailyRestReason = 'rest_duration' | 'shift_over_13h' | 'both';
+
+export interface ReducedDailyRestEvent {
+  id: string;
+  dateIso: string;
+  dateKey: string;
+  reason: ReducedDailyRestReason;
+  shiftId: string | null;
+  restId: string | null;
+  shiftDurationMs: number | null;
+  restDurationMs: number | null;
+  windowRemainingRestMs: number | null;
+  summaryText: string;
+  reasonDetail: string;
+  isShiftOver13h: boolean;
+}
+
+export interface AdjacentRestInfo {
+  rest: RestPeriod;
+  durationMs: number;
+  isOngoing: boolean;
+  isReduced9h: boolean;
+}
+
+export interface ShiftRestContext {
+  shiftDurationMs: number;
+  isShiftOver13h: boolean;
+  windowRemainingRestMs: number | null;
+  precedingRest: AdjacentRestInfo | null;
+  followingRest: AdjacentRestInfo | null;
+  countsAsReduced9h: boolean;
+  reducedReason: ReducedDailyRestReason | null;
+}
 
 export interface DailyWindowStatus {
   mode: 'working' | 'resting' | 'idle';
   reducedDailyRestsUsed: number;
   reducedDailyRestsRemaining: number;
+  reducedDailyRestEvents: ReducedDailyRestEvent[];
   canUse15hWindow: boolean;
   // When working
   standardEnd13h: string | null;
@@ -272,6 +309,252 @@ export function wouldExceedExtended10hLimit(
   return inCurrentWorkWeek && weeklyStatus.extended10hDaysUsed >= 2;
 }
 
+export function isCompletedReducedDailyRest(rest: RestPeriod, nowMs: number): boolean {
+  if (!rest.endTime) return false;
+  if (rest.type !== 'daily') return false;
+  const durMs = getRestDurationMs(rest, nowMs);
+  return durMs >= 9 * HOUR_MS && durMs < 11 * HOUR_MS;
+}
+
+function findAdjacentPrecedingRest(
+  shift: Shift,
+  sortedRests: RestPeriod[]
+): RestPeriod | null {
+  const shiftStartMs = new Date(shift.startTime).getTime();
+  let best: RestPeriod | null = null;
+  let bestDiff = Infinity;
+
+  for (const r of sortedRests) {
+    if (!r.endTime) continue;
+    const restEndMs = new Date(r.endTime).getTime();
+    const diff = Math.abs(shiftStartMs - restEndMs);
+    if (diff <= ADJACENCY_TOLERANCE_MS && diff < bestDiff) {
+      best = r;
+      bestDiff = diff;
+    }
+  }
+  if (best) return best;
+
+  // Fallback: latest completed rest ending at or before shift start (within 12h gap)
+  const prior = sortedRests.filter((r) => {
+    if (!r.endTime) return false;
+    const endMs = new Date(r.endTime).getTime();
+    return endMs <= shiftStartMs + 60_000 && shiftStartMs - endMs <= 12 * HOUR_MS;
+  });
+  return prior.length > 0 ? prior[prior.length - 1] : null;
+}
+
+function findAdjacentFollowingRest(
+  shift: Shift,
+  sortedRests: RestPeriod[],
+  nextShiftStartMs: number | null
+): RestPeriod | null {
+  if (!shift.endTime) return null;
+  const shiftEndMs = new Date(shift.endTime).getTime();
+  let best: RestPeriod | null = null;
+  let bestDiff = Infinity;
+
+  for (const r of sortedRests) {
+    const restStartMs = new Date(r.startTime).getTime();
+    const diff = Math.abs(restStartMs - shiftEndMs);
+    if (diff <= ADJACENCY_TOLERANCE_MS && diff < bestDiff) {
+      best = r;
+      bestDiff = diff;
+    }
+  }
+  if (best) return best;
+
+  // Fallback: earliest rest starting at/after shift end and before next shift start
+  const following = sortedRests.find((r) => {
+    const restStartMs = new Date(r.startTime).getTime();
+    if (restStartMs < shiftEndMs - 60_000) return false;
+    if (nextShiftStartMs !== null && restStartMs >= nextShiftStartMs) return false;
+    return restStartMs - shiftEndMs <= 12 * HOUR_MS;
+  });
+  return following ?? null;
+}
+
+/**
+ * Analyzes all EU 561/2006 reduced daily rest (9h) usages:
+ * 1) Completed daily rest between shifts with duration >= 9h and < 11h.
+ * 2) Shift duration > 13h (meaning < 11h remains for rest within the 24h window from shift start),
+ *    even if the actual following rest was >= 11h.
+ * Pairs a >13h shift with its immediately following 9h..11h rest so one daily cycle is never double-counted.
+ */
+export function analyzeReducedDailyRests(
+  shifts: Shift[],
+  rests: RestPeriod[],
+  nowMs: number,
+  sinceMs?: number
+): ReducedDailyRestEvent[] {
+  const sortedShifts = [...shifts].sort(
+    (a, b) => new Date(a.startTime).getTime() - new Date(b.startTime).getTime()
+  );
+  const sortedRests = [...rests].sort(
+    (a, b) => new Date(a.startTime).getTime() - new Date(b.startTime).getTime()
+  );
+
+  const consumedRestIds = new Set<string>();
+  const events: ReducedDailyRestEvent[] = [];
+
+  // 1. Shifts > 13h (24h window rule)
+  for (let i = 0; i < sortedShifts.length; i++) {
+    const s = sortedShifts[i];
+    const startMs = new Date(s.startTime).getTime();
+    if (sinceMs !== undefined && startMs < sinceMs - 60_000) continue;
+
+    const endMs = s.endTime ? new Date(s.endTime).getTime() : nowMs;
+    const shiftDurMs = Math.max(0, endMs - startMs);
+    if (shiftDurMs <= 13 * HOUR_MS) continue;
+
+    const nextShiftStartMs =
+      i + 1 < sortedShifts.length
+        ? new Date(sortedShifts[i + 1].startTime).getTime()
+        : null;
+    const followingRest = findAdjacentFollowingRest(s, sortedRests, nextShiftStartMs);
+    const windowRemainingRestMs = Math.max(0, DAY_MS - shiftDurMs);
+    const dayLabel = formatDayMonth(s.startTime);
+
+    if (followingRest && isCompletedReducedDailyRest(followingRest, nowMs)) {
+      consumedRestIds.add(followingRest.id);
+      const restDurMs = getRestDurationMs(followingRest, nowMs);
+      const reasonDetail = `${formatDurationHM(shiftDurMs)} maiņa → ${formatDurationHM(restDurMs)} pauze`;
+      events.push({
+        id: `red_both_${s.id}_${followingRest.id}`,
+        dateIso: s.startTime,
+        dateKey: toLocalDateKey(s.startTime),
+        reason: 'both',
+        shiftId: s.id,
+        restId: followingRest.id,
+        shiftDurationMs: shiftDurMs,
+        restDurationMs: restDurMs,
+        windowRemainingRestMs,
+        summaryText: `${dayLabel} (${reasonDetail})`,
+        reasonDetail,
+        isShiftOver13h: true,
+      });
+    } else {
+      const reasonDetail = `${formatDurationHM(shiftDurMs)} maiņa → ${formatDurationHM(windowRemainingRestMs)} atpūta`;
+      events.push({
+        id: `red_shift_${s.id}`,
+        dateIso: s.startTime,
+        dateKey: toLocalDateKey(s.startTime),
+        reason: 'shift_over_13h',
+        shiftId: s.id,
+        restId: followingRest?.id ?? null,
+        shiftDurationMs: shiftDurMs,
+        restDurationMs: followingRest ? getRestDurationMs(followingRest, nowMs) : null,
+        windowRemainingRestMs,
+        summaryText: `${dayLabel} (${reasonDetail})`,
+        reasonDetail,
+        isShiftOver13h: true,
+      });
+    }
+  }
+
+  // 2. Standalone completed daily rests >= 9h and < 11h (not already paired with a >13h shift)
+  for (const r of sortedRests) {
+    if (consumedRestIds.has(r.id)) continue;
+    if (!isCompletedReducedDailyRest(r, nowMs)) continue;
+    const startMs = new Date(r.startTime).getTime();
+    if (sinceMs !== undefined && startMs < sinceMs - 60_000) continue;
+
+    const restDurMs = getRestDurationMs(r, nowMs);
+    const dayLabel = formatDayMonth(r.startTime);
+    const reasonDetail = `${formatDurationHM(restDurMs)} pauze`;
+    events.push({
+      id: `red_rest_${r.id}`,
+      dateIso: r.startTime,
+      dateKey: toLocalDateKey(r.startTime),
+      reason: 'rest_duration',
+      shiftId: null,
+      restId: r.id,
+      shiftDurationMs: null,
+      restDurationMs: restDurMs,
+      windowRemainingRestMs: null,
+      summaryText: `${dayLabel} (${reasonDetail})`,
+      reasonDetail,
+      isShiftOver13h: false,
+    });
+  }
+
+  return events.sort(
+    (a, b) => new Date(a.dateIso).getTime() - new Date(b.dateIso).getTime()
+  );
+}
+
+/**
+ * Computes preceding & following rest context and 9h reduced-rest status for a single shift
+ * (used in Calendar Day Overview cards).
+ */
+export function getShiftRestContext(
+  shift: Shift,
+  allShifts: Shift[],
+  allRests: RestPeriod[],
+  nowMs: number
+): ShiftRestContext {
+  const sortedShifts = [...allShifts].sort(
+    (a, b) => new Date(a.startTime).getTime() - new Date(b.startTime).getTime()
+  );
+  const sortedRests = [...allRests].sort(
+    (a, b) => new Date(a.startTime).getTime() - new Date(b.startTime).getTime()
+  );
+
+  const shiftIdx = sortedShifts.findIndex((s) => s.id === shift.id);
+  const nextShiftStartMs =
+    shiftIdx >= 0 && shiftIdx + 1 < sortedShifts.length
+      ? new Date(sortedShifts[shiftIdx + 1].startTime).getTime()
+      : null;
+
+  const startMs = new Date(shift.startTime).getTime();
+  const endMs = shift.endTime ? new Date(shift.endTime).getTime() : nowMs;
+  const shiftDurationMs = Math.max(0, endMs - startMs);
+  const isShiftOver13h = shiftDurationMs > 13 * HOUR_MS;
+  const windowRemainingRestMs = isShiftOver13h
+    ? Math.max(0, DAY_MS - shiftDurationMs)
+    : null;
+
+  const prevRest = findAdjacentPrecedingRest(shift, sortedRests);
+  const nextRest = findAdjacentFollowingRest(shift, sortedRests, nextShiftStartMs);
+
+  const precedingRest: AdjacentRestInfo | null = prevRest
+    ? {
+        rest: prevRest,
+        durationMs: getRestDurationMs(prevRest, nowMs),
+        isOngoing: prevRest.endTime === null,
+        isReduced9h: isCompletedReducedDailyRest(prevRest, nowMs),
+      }
+    : null;
+
+  const followingRest: AdjacentRestInfo | null = nextRest
+    ? {
+        rest: nextRest,
+        durationMs: getRestDurationMs(nextRest, nowMs),
+        isOngoing: nextRest.endTime === null,
+        isReduced9h: isCompletedReducedDailyRest(nextRest, nowMs),
+      }
+    : null;
+
+  let reducedReason: ReducedDailyRestReason | null = null;
+  if (isShiftOver13h && followingRest?.isReduced9h) {
+    reducedReason = 'both';
+  } else if (isShiftOver13h) {
+    reducedReason = 'shift_over_13h';
+  } else if (followingRest?.isReduced9h) {
+    reducedReason = 'rest_duration';
+  }
+
+  return {
+    shiftDurationMs,
+    isShiftOver13h,
+    windowRemainingRestMs,
+    precedingRest,
+    followingRest,
+    countsAsReduced9h: reducedReason !== null,
+    reducedReason,
+  };
+}
+
 export function computeDailyWindowStatus(
   shifts: Shift[],
   rests: RestPeriod[],
@@ -280,31 +563,16 @@ export function computeDailyWindowStatus(
 ): DailyWindowStatus {
   const workWeekStartMs = weeklyStatus.workWeekStartIso
     ? new Date(weeklyStatus.workWeekStartIso).getTime()
-    : 0;
+    : undefined;
 
-  // Count reduced daily rests (duration >= 8.5h and < 11h, and not weekly) since workWeekStart
-  const reducedRestsSinceWeekly = rests.filter((r) => {
-    if (!r.endTime) return false;
-    if (r.type !== 'daily') return false;
-    const startMs = new Date(r.startTime).getTime();
-    if (startMs < workWeekStartMs) return false;
-    const hours = getRestDurationMs(r, nowMs) / HOUR_MS;
-    return hours >= 8.5 && hours < 11;
-  });
-
-  // Also count completed shifts > 13h since workWeekStart if rest wasn't logged separately
-  const extendedShiftsCount = shifts.filter((s) => {
-    if (!s.endTime) return false;
-    const startMs = new Date(s.startTime).getTime();
-    if (startMs < workWeekStartMs) return false;
-    const hours = (new Date(s.endTime).getTime() - startMs) / HOUR_MS;
-    return hours > 13;
-  }).length;
-
-  const reducedDailyRestsUsed = Math.min(
-    3,
-    Math.max(reducedRestsSinceWeekly.length, extendedShiftsCount)
+  const reducedDailyRestEvents = analyzeReducedDailyRests(
+    shifts,
+    rests,
+    nowMs,
+    workWeekStartMs
   );
+
+  const reducedDailyRestsUsed = reducedDailyRestEvents.length;
   const reducedDailyRestsRemaining = Math.max(0, 3 - reducedDailyRestsUsed);
   const canUse15hWindow = reducedDailyRestsRemaining > 0;
 
@@ -327,6 +595,7 @@ export function computeDailyWindowStatus(
       mode: 'working',
       reducedDailyRestsUsed,
       reducedDailyRestsRemaining,
+      reducedDailyRestEvents,
       canUse15hWindow,
       standardEnd13h: new Date(end13Ms).toISOString(),
       extendedEnd15h: new Date(end15Ms).toISOString(),
@@ -351,6 +620,7 @@ export function computeDailyWindowStatus(
       mode: 'resting',
       reducedDailyRestsUsed,
       reducedDailyRestsRemaining,
+      reducedDailyRestEvents,
       canUse15hWindow,
       standardEnd13h: null,
       extendedEnd15h: null,
@@ -372,6 +642,7 @@ export function computeDailyWindowStatus(
     mode: 'idle',
     reducedDailyRestsUsed,
     reducedDailyRestsRemaining,
+    reducedDailyRestEvents,
     canUse15hWindow,
     standardEnd13h: null,
     extendedEnd15h: null,

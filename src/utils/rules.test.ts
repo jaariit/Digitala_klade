@@ -7,11 +7,13 @@ import {
   formatDayMonthHM,
 } from './dateTime';
 import {
+  analyzeReducedDailyRests,
   computeDailyWindowStatus,
   computeWeeklyRestStatus,
   classifyRestTypeByDuration,
   computeRestThresholds,
   computeStartTimeFromDuration,
+  getShiftRestContext,
   wouldExceedExtended10hLimit,
 } from './euRules';
 import {
@@ -422,6 +424,87 @@ test('10h extended driving days count since weekly rest, enforce 2/2 limit warni
   const search10h = runGlobalSearch(twoUsed, '10h', nowMs);
   assert.equal(search10h.shifts.length, 2);
 });
+
+test('EU 9h reduced daily rest detects both 9h-11h pauses AND >13h shifts (even with >=11h following rest) without double-counting', () => {
+  const empty = createEmptyState();
+  // Timeline:
+  // Weekly 45h rest: Dec 18 00:00 -> Dec 20 00:00
+  // Shift 1 (11h):   Dec 20 00:00 -> Dec 20 11:00
+  // Rest 1 (9h 01m): Dec 20 11:00 -> Dec 20 20:01  => counts (#1: rest_duration)
+  // Shift 2 (10h):   Dec 20 20:01 -> Dec 21 06:01
+  // Rest 2 (10h 52m):Dec 21 06:01 -> Dec 21 16:53  => counts (#2: rest_duration)
+  // Shift 3 (14h 40m):Dec 22 05:00 -> Dec 22 19:40 => counts (#3: shift_over_13h -> 9h 20m atpūta)
+  // Rest 3 (12h 00m):Dec 22 19:40 -> Dec 23 07:40  => >= 11h, does NOT add extra count
+  // Shift 4 (13h 30m):Dec 23 07:40 -> Dec 23 21:10 + Rest 4 (9h 30m): Dec 23 21:10 -> Dec 24 06:40 => paired as ONE (#4: both, not two!)
+  const mkShift = (id: string, start: string, end: string) => ({
+    id,
+    startTime: start,
+    endTime: end,
+    truckPlate: 'NM-4821',
+    trailerPlate: 'C-8912',
+    startOdometer: 100000,
+    endOdometer: 100500,
+    distanceDriven: 500,
+    startLocation: null,
+    endLocation: null,
+    notes: '',
+  });
+  const mkRest = (id: string, start: string, end: string, type: 'daily' | 'weekly_45' = 'daily') => ({
+    id,
+    startTime: start,
+    endTime: end,
+    type,
+    notes: '',
+  });
+
+  const shifts = [
+    mkShift('s1', '2026-12-20T00:00:00.000Z', '2026-12-20T11:00:00.000Z'),
+    mkShift('s2', '2026-12-20T20:01:00.000Z', '2026-12-21T06:01:00.000Z'),
+    mkShift('s3', '2026-12-22T05:00:00.000Z', '2026-12-22T19:40:00.000Z'),
+  ];
+  const rests = [
+    mkRest('rw', '2026-12-18T00:00:00.000Z', '2026-12-20T00:00:00.000Z', 'weekly_45'),
+    mkRest('r1', '2026-12-20T11:00:00.000Z', '2026-12-20T20:01:00.000Z'),
+    mkRest('r2', '2026-12-21T06:01:00.000Z', '2026-12-21T16:53:00.000Z'),
+    mkRest('r3', '2026-12-22T19:40:00.000Z', '2026-12-23T07:40:00.000Z'),
+  ];
+  const nowMs = new Date('2026-12-23T08:00:00.000Z').getTime();
+
+  const weekly = computeWeeklyRestStatus(shifts, rests, empty.settings, nowMs);
+  const daily = computeDailyWindowStatus(shifts, rests, weekly, nowMs);
+
+  assert.equal(daily.reducedDailyRestsUsed, 3);
+  assert.equal(daily.reducedDailyRestsRemaining, 0);
+  assert.equal(daily.canUse15hWindow, false);
+  assert.equal(daily.reducedDailyRestEvents.length, 3);
+
+  assert.equal(daily.reducedDailyRestEvents[0].reason, 'rest_duration');
+  assert.ok(daily.reducedDailyRestEvents[0].reasonDetail.includes('9h 01m pauze'));
+
+  assert.equal(daily.reducedDailyRestEvents[1].reason, 'rest_duration');
+  assert.ok(daily.reducedDailyRestEvents[1].reasonDetail.includes('10h 52m pauze'));
+
+  assert.equal(daily.reducedDailyRestEvents[2].reason, 'shift_over_13h');
+  assert.ok(daily.reducedDailyRestEvents[2].reasonDetail.includes('14h 40m maiņa → 9h 20m atpūta'));
+
+  // Shift 3 rest context: following rest is 12h (not reduced), yet shift counts as 9h due to >13h shift
+  const s3Ctx = getShiftRestContext(shifts[2], shifts, rests, nowMs);
+  assert.equal(s3Ctx.isShiftOver13h, true);
+  assert.equal(s3Ctx.countsAsReduced9h, true);
+  assert.equal(s3Ctx.reducedReason, 'shift_over_13h');
+  assert.equal(s3Ctx.followingRest?.isReduced9h, false);
+  assert.equal(s3Ctx.followingRest?.durationMs, 12 * HOUR);
+
+  // Paired >13h shift + 9h 30m following rest counts as ONE event ('both'), not two
+  const pairedEvents = analyzeReducedDailyRests(
+    [mkShift('sp', '2026-12-23T07:40:00.000Z', '2026-12-23T21:10:00.000Z')],
+    [mkRest('rp', '2026-12-23T21:10:00.000Z', '2026-12-24T06:40:00.000Z')],
+    new Date('2026-12-24T08:00:00.000Z').getTime()
+  );
+  assert.equal(pairedEvents.length, 1);
+  assert.equal(pairedEvents[0].reason, 'both');
+});
+
 
 
 

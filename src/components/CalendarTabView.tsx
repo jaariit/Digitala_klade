@@ -35,7 +35,13 @@ import {
   toLocalDateKey,
 } from '../utils/dateTime';
 import type { WeeklyRestStatus } from '../utils/euRules';
-import { isWeeklyRestPeriod, wouldExceedExtended10hLimit } from '../utils/euRules';
+import {
+  analyzeReducedDailyRests,
+  getShiftRestContext,
+  isCompletedReducedDailyRest,
+  isWeeklyRestPeriod,
+  wouldExceedExtended10hLimit,
+} from '../utils/euRules';
 import { filterGpsMarksForShift } from '../utils/routing';
 import { applyFerryNoteSync } from '../utils/stateOperations';
 import { LightLeafletMap, type MapRouteInfo } from './LightLeafletMap';
@@ -276,6 +282,19 @@ export const CalendarTabView: React.FC<CalendarTabViewProps> = ({
     return set;
   }, [shifts]);
 
+  const { reduced9hDaySet, shiftOver13hDaySet } = useMemo(() => {
+    const events = analyzeReducedDailyRests(shifts, rests, nowMs);
+    const set9h = new Set<string>();
+    const set15h = new Set<string>();
+    for (const ev of events) {
+      set9h.add(ev.dateKey);
+      if (ev.isShiftOver13h) {
+        set15h.add(ev.dateKey);
+      }
+    }
+    return { reduced9hDaySet: set9h, shiftOver13hDaySet: set15h };
+  }, [shifts, rests, nowMs]);
+
   const weeklyRestDayMap = useMemo(() => {
     const map = new Map<string, '24' | '45'>();
     for (const r of rests) {
@@ -461,6 +480,8 @@ export const CalendarTabView: React.FC<CalendarTabViewProps> = ({
               const isToday = cell.key === toLocalDateKey(today);
               const hasWork = workDaySet.has(cell.key);
               const has10h = extended10hDaySet.has(cell.key);
+              const has9h = reduced9hDaySet.has(cell.key);
+              const has15h = shiftOver13hDaySet.has(cell.key);
               const weeklyRest = weeklyRestDayMap.get(cell.key);
               const inActiveWeek = isInActiveWorkWeek(cell.date);
 
@@ -472,10 +493,12 @@ export const CalendarTabView: React.FC<CalendarTabViewProps> = ({
                   aria-label={`${cell.date.getDate()}. ${getLatvianMonthName(cell.date.getMonth())}${
                     hasWork ? ', darba diena' : ''
                   }${has10h ? ', 10h braukšanas diena' : ''}${
+                    has9h ? ', saīsinātā 9h atpūta' : ''
+                  }${has15h ? ', 15h maiņa' : ''}${
                     weeklyRest ? `, iknedēļas atpūta ${weeklyRest}h` : ''
                   }`}
                   aria-pressed={isSelected}
-                  className={`min-h-[48px] rounded-xl p-1 flex flex-col items-center justify-center gap-0.5 text-sm font-mono tabular-nums transition-colors border ${
+                  className={`min-h-[54px] rounded-xl p-1 flex flex-col items-center justify-center gap-0.5 text-sm font-mono tabular-nums transition-colors border ${
                     isSelected
                       ? 'bg-amber-500 text-[#151419] border-amber-400 font-bold'
                       : weeklyRest
@@ -496,16 +519,44 @@ export const CalendarTabView: React.FC<CalendarTabViewProps> = ({
                     <span className="text-[10px] leading-none font-sans font-medium">
                       {weeklyRest}h
                     </span>
-                  ) : has10h ? (
-                    <span
-                      data-testid="calendar-cell-10h-badge"
-                      className={`text-[10px] leading-none font-mono font-semibold px-1 py-0.5 rounded ${
-                        isSelected
-                          ? 'bg-[#151419]/20 text-[#151419]'
-                          : 'bg-orange-500/20 text-orange-400'
-                      }`}
-                    >
-                      10h
+                  ) : has10h || has9h ? (
+                    <span className="flex items-center justify-center flex-wrap gap-0.5 leading-none">
+                      {has10h && (
+                        <span
+                          data-testid="calendar-cell-10h-badge"
+                          className={`text-[9px] leading-none font-mono font-semibold px-1 py-0.5 rounded ${
+                            isSelected
+                              ? 'bg-[#151419]/20 text-[#151419]'
+                              : 'bg-orange-500/20 text-orange-400'
+                          }`}
+                        >
+                          10h
+                        </span>
+                      )}
+                      {has9h && (
+                        <span
+                          data-testid="calendar-cell-9h-badge"
+                          className={`text-[9px] leading-none font-mono font-semibold px-1 py-0.5 rounded ${
+                            isSelected
+                              ? 'bg-[#151419]/20 text-[#151419]'
+                              : 'bg-violet-500/25 text-violet-300'
+                          }`}
+                        >
+                          9h
+                        </span>
+                      )}
+                      {has15h && (
+                        <span
+                          data-testid="calendar-cell-15h-badge"
+                          className={`hidden sm:inline text-[9px] leading-none font-mono font-semibold px-1 py-0.5 rounded ${
+                            isSelected
+                              ? 'bg-[#151419]/20 text-[#151419]'
+                              : 'bg-violet-500/15 text-violet-300'
+                          }`}
+                        >
+                          15h
+                        </span>
+                      )}
                     </span>
                   ) : (
                     <span className="text-[10px] leading-none font-sans font-medium">
@@ -528,6 +579,15 @@ export const CalendarTabView: React.FC<CalendarTabViewProps> = ({
                 10h
               </span>
               Pagarinātā 10h diena
+            </span>
+            <span
+              data-testid="calendar-legend-9h"
+              className="inline-flex items-center gap-1.5"
+            >
+              <span className="px-1 py-0.5 rounded bg-violet-500/25 border border-violet-500/40 text-violet-300 font-mono text-[10px] font-semibold leading-none">
+                9h
+              </span>
+              Saīsinātā 9h atpūta / 15h maiņa
             </span>
             <span className="inline-flex items-center gap-1.5">
               <span className="w-3 h-3 rounded bg-sky-500/25 border border-sky-500/50" />
@@ -561,9 +621,8 @@ export const CalendarTabView: React.FC<CalendarTabViewProps> = ({
             <div className="space-y-4">
               {/* Shifts on selected day */}
               {dayShifts.map((shift) => {
-                const durMs =
-                  (shift.endTime ? new Date(shift.endTime).getTime() : nowMs) -
-                  new Date(shift.startTime).getTime();
+                const restCtx = getShiftRestContext(shift, shifts, rests, nowMs);
+                const durMs = restCtx.shiftDurationMs;
                 return (
                   <div
                     key={shift.id}
@@ -571,7 +630,7 @@ export const CalendarTabView: React.FC<CalendarTabViewProps> = ({
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div>
-                        <div className="flex flex-wrap items-center gap-2 text-sm font-semibold text-[#F4F4F6] font-mono tabular-nums">
+                        <div className="flex flex-wrap items-center gap-1.5 text-sm font-semibold text-[#F4F4F6] font-mono tabular-nums">
                           <span>
                             {formatTimeHM(shift.startTime)} —{' '}
                             {shift.endTime ? formatTimeHM(shift.endTime) : 'aktīva'}{' '}
@@ -585,6 +644,22 @@ export const CalendarTabView: React.FC<CalendarTabViewProps> = ({
                               className="px-1.5 py-0.5 rounded-md bg-orange-500/15 border border-orange-500/40 text-orange-400 text-[11px] font-mono font-semibold leading-none"
                             >
                               10h
+                            </span>
+                          )}
+                          {restCtx.countsAsReduced9h && (
+                            <span
+                              data-testid="shift-9h-badge"
+                              className="px-1.5 py-0.5 rounded-md bg-violet-500/20 border border-violet-500/40 text-violet-300 text-[11px] font-mono font-semibold leading-none"
+                            >
+                              9h
+                            </span>
+                          )}
+                          {restCtx.isShiftOver13h && (
+                            <span
+                              data-testid="shift-15h-badge"
+                              className="px-1.5 py-0.5 rounded-md bg-violet-500/15 border border-violet-500/35 text-violet-300 text-[11px] font-mono font-semibold leading-none"
+                            >
+                              15h
                             </span>
                           )}
                         </div>
@@ -626,6 +701,76 @@ export const CalendarTabView: React.FC<CalendarTabViewProps> = ({
                       km
                     </div>
 
+                    {/* Preceding / Following Rest Duration & EU 9h Reduced Rest Annotation */}
+                    {(restCtx.precedingRest ||
+                      restCtx.followingRest ||
+                      restCtx.countsAsReduced9h) && (
+                      <div
+                        data-testid="shift-rest-context"
+                        className="rounded-lg bg-[#1C1C1C] border border-[#2E2E34] px-3 py-2 space-y-1.5 text-xs"
+                      >
+                        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 font-mono tabular-nums text-[#A1A1AA]">
+                          {restCtx.precedingRest && (
+                            <span className="inline-flex items-center gap-1.5">
+                              <span>
+                                Atpūta pirms:{' '}
+                                <strong className="text-[#F4F4F6] font-medium">
+                                  {formatDurationHM(restCtx.precedingRest.durationMs)}
+                                </strong>
+                              </span>
+                              {restCtx.precedingRest.isReduced9h && (
+                                <span className="px-1 py-0.5 rounded bg-violet-500/20 text-violet-300 text-[10px] font-semibold leading-none">
+                                  9h pauze
+                                </span>
+                              )}
+                            </span>
+                          )}
+                          {restCtx.followingRest && (
+                            <span className="inline-flex items-center gap-1.5">
+                              <span>
+                                Atpūta pēc:{' '}
+                                <strong className="text-[#F4F4F6] font-medium">
+                                  {formatDurationHM(restCtx.followingRest.durationMs)}
+                                  {restCtx.followingRest.isOngoing ? ' (aktīva)' : ''}
+                                </strong>
+                              </span>
+                              {restCtx.followingRest.isReduced9h && (
+                                <span className="px-1 py-0.5 rounded bg-violet-500/20 text-violet-300 text-[10px] font-semibold leading-none">
+                                  9h pauze
+                                </span>
+                              )}
+                            </span>
+                          )}
+                        </div>
+
+                        {restCtx.countsAsReduced9h && (
+                          <div
+                            data-testid="shift-9h-reason"
+                            className="text-[11px] text-violet-300 leading-snug"
+                          >
+                            {restCtx.reducedReason === 'shift_over_13h' &&
+                            restCtx.windowRemainingRestMs !== null
+                              ? `Skaitās kā 9h atpūta: >13h maiņa (${formatDurationHM(
+                                  restCtx.shiftDurationMs
+                                )} → ${formatDurationHM(
+                                  restCtx.windowRemainingRestMs
+                                )} atpūta 24h logā)`
+                              : restCtx.reducedReason === 'both' && restCtx.followingRest
+                              ? `Skaitās kā 9h atpūta: >13h maiņa (${formatDurationHM(
+                                  restCtx.shiftDurationMs
+                                )}) un ${formatDurationHM(
+                                  restCtx.followingRest.durationMs
+                                )} pauze`
+                              : restCtx.followingRest
+                              ? `Skaitās kā 9h atpūta: pauzes ilgums ${formatDurationHM(
+                                  restCtx.followingRest.durationMs
+                                )} (9h–11h)`
+                              : 'Skaitās kā 9h saīsinātā atpūta'}
+                          </div>
+                        )}
+                      </div>
+                    )}
+
                     {shift.notes && (
                       <p className="text-xs text-[#F4F4F6]">{shift.notes}</p>
                     )}
@@ -650,6 +795,7 @@ export const CalendarTabView: React.FC<CalendarTabViewProps> = ({
                     const durMs =
                       (rest.endTime ? new Date(rest.endTime).getTime() : nowMs) -
                       new Date(rest.startTime).getTime();
+                    const isReduced9hRest = isCompletedReducedDailyRest(rest, nowMs);
                     return (
                       <div
                         key={rest.id}
@@ -658,6 +804,14 @@ export const CalendarTabView: React.FC<CalendarTabViewProps> = ({
                         <div className="min-w-0 space-y-0.5">
                           <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs font-semibold text-sky-400">
                             <span>{REST_TYPE_LABELS[rest.type]}</span>
+                            {isReduced9hRest && (
+                              <span
+                                data-testid="rest-9h-badge"
+                                className="px-1.5 py-0.5 rounded bg-violet-500/20 border border-violet-500/40 text-violet-300 text-[10px] font-mono font-semibold leading-none"
+                              >
+                                9h pauze
+                              </span>
+                            )}
                             {rest.isFerry && (
                               <span className="inline-flex items-center gap-1 text-amber-300 font-medium">
                                 <Ship className="w-3.5 h-3.5" />

@@ -833,6 +833,10 @@ export default function App() {
                 onChangeWeeklyTarget={(target) =>
                   handleUpdateSettings({ manualWeeklyRestTarget: target })
                 }
+                onJumpToCalendarDate={(dateKey) => {
+                  setCalendarDateJump({ dateKey, nonce: Date.now() });
+                  setActiveTab('calendar');
+                }}
               />
 
               {/* Compact Secondary Summary Grid: Recent Shifts + Recent GPS Marks */}

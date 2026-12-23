@@ -109,12 +109,18 @@ export function formatDateTimeShort(isoOrDate: string | Date): string {
   return `${formatDateShort(isoOrDate)} ${formatTimeHM(isoOrDate)}`;
 }
 
+export function formatDayMonth(isoOrDate: string | Date): string {
+  const d = typeof isoOrDate === 'string' ? new Date(isoOrDate) : isoOrDate;
+  if (Number.isNaN(d.getTime())) return '--.--';
+  const dd = String(d.getDate()).padStart(2, '0');
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  return `${dd}.${mm}`;
+}
+
 export function formatDayMonthHM(isoOrDate: string | Date): string {
   const d = typeof isoOrDate === 'string' ? new Date(isoOrDate) : isoOrDate;
   if (Number.isNaN(d.getTime())) return '--.-- --:--';
-  const dd = String(d.getDate()).padStart(2, '0');
-  const mm = String(d.getMonth() + 1).padStart(2, '0');
-  return `${dd}.${mm} ${formatTimeHM(d)}`;
+  return `${formatDayMonth(d)} ${formatTimeHM(d)}`;
 }
 
 export function toLocalDateKey(isoOrDate: string | Date): string {
