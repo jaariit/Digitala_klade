@@ -1,15 +1,43 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <rect width="512" height="512" rx="96" fill="#151419"/>
-  <rect x="28" y="28" width="456" height="456" rx="74" fill="#1C1C1C" stroke="#2E2E34" stroke-width="8"/>
-  <g transform="translate(88 124)">
-    <rect x="16" y="44" width="212" height="148" rx="18" fill="#242428" stroke="#F59E0B" stroke-width="14"/>
-    <path d="M228 92h58c16 0 28 10 34 26l16 44c3 8 4 16 4 24v6H228V92z" fill="#F59E0B"/>
-    <rect x="244" y="108" width="46" height="36" rx="6" fill="#151419"/>
-    <circle cx="88" cy="204" r="34" fill="#151419" stroke="#F4F4F6" stroke-width="14"/>
-    <circle cx="88" cy="204" r="10" fill="#F59E0B"/>
-    <circle cx="274" cy="204" r="34" fill="#151419" stroke="#F4F4F6" stroke-width="14"/>
-    <circle cx="274" cy="204" r="10" fill="#F59E0B"/>
-    <line x1="56" y1="92" x2="188" y2="92" stroke="#F4F4F6" stroke-width="14" stroke-linecap="round"/>
-    <line x1="56" y1="130" x2="152" y2="130" stroke="#A1A1AA" stroke-width="12" stroke-linecap="round"/>
+  <defs>
+    <radialGradient id="bg-glow" cx="50%" cy="18%" r="78%" fx="50%" fy="14%">
+      <stop offset="0%" stop-color="#282732" />
+      <stop offset="52%" stop-color="#18171E" />
+      <stop offset="100%" stop-color="#111015" />
+    </radialGradient>
+    <linearGradient id="rim-stroke" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.16" />
+      <stop offset="50%" stop-color="#FFFFFF" stop-opacity="0.04" />
+      <stop offset="100%" stop-color="#F59E0B" stop-opacity="0.18" />
+    </linearGradient>
+    <linearGradient id="letter-d" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF" />
+      <stop offset="100%" stop-color="#DCDCE4" />
+    </linearGradient>
+    <linearGradient id="letter-k" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FFB422" />
+      <stop offset="55%" stop-color="#F59E0B" />
+      <stop offset="100%" stop-color="#DE7E00" />
+    </linearGradient>
+    <filter id="monogram-shadow" x="-15%" y="-15%" width="130%" height="140%">
+      <feDropShadow dx="0" dy="8" stdDeviation="10" flood-color="#000000" flood-opacity="0.45" />
+    </filter>
+  </defs>
+
+  <rect width="512" height="512" rx="112" fill="url(#bg-glow)" />
+  <rect x="6" y="6" width="500" height="500" rx="106" fill="none" stroke="url(#rim-stroke)" stroke-width="4" />
+
+  <g filter="url(#monogram-shadow)">
+    <!-- Architectural geometric D -->
+    <path
+      fill="url(#letter-d)"
+      fill-rule="evenodd"
+      d="M 88 150 L 162 150 C 214 150, 242 182, 242 256 C 242 330, 214 362, 162 362 L 88 362 Z M 130 190 L 160 190 C 188 190, 200 208, 200 256 C 200 304, 188 322, 160 322 L 130 322 Z"
+    />
+    <!-- Architectural geometric K -->
+    <path
+      fill="url(#letter-k)"
+      d="M 270 150 L 312 150 L 312 232 L 374 150 L 424 150 L 354 242 L 428 362 L 378 362 L 326 276 L 312 294 L 312 362 L 270 362 Z"
+    />
   </g>
 </svg>
