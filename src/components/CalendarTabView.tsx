@@ -1,10 +1,11 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ChevronLeft,
   ChevronRight,
   ExternalLink,
   Gauge,
+  Info,
   Pencil,
   Route,
   Ship,
@@ -196,6 +197,26 @@ export const CalendarTabView: React.FC<CalendarTabViewProps> = ({
   const [editingShift, setEditingShift] = useState<Shift | null>(null);
   const [editingRest, setEditingRest] = useState<RestPeriod | null>(null);
   const [editError, setEditError] = useState('');
+  const [legendOpen, setLegendOpen] = useState(false);
+  const legendRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!legendOpen) return;
+    const handlePointerDown = (e: MouseEvent) => {
+      if (legendRef.current && !legendRef.current.contains(e.target as Node)) {
+        setLegendOpen(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setLegendOpen(false);
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [legendOpen]);
 
   // Shift edit form fields
   const [sStart, setSStart] = useState('');
@@ -446,7 +467,7 @@ export const CalendarTabView: React.FC<CalendarTabViewProps> = ({
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
         {/* Monthly Calendar Grid */}
         <section className="lg:col-span-6 rounded-2xl bg-[#1C1C1C] border border-[#2E2E34] p-4 sm:p-5 space-y-4">
-          <div className="flex items-center justify-between gap-2">
+          <div className="relative flex items-center justify-between gap-2">
             <button
               type="button"
               onClick={prevMonth}
@@ -455,9 +476,67 @@ export const CalendarTabView: React.FC<CalendarTabViewProps> = ({
             >
               <ChevronLeft className="w-5 h-5" />
             </button>
-            <h2 className="text-base font-semibold text-[#F4F4F6]">
-              {getLatvianMonthName(viewMonth)} {viewYear}
-            </h2>
+
+            <div ref={legendRef} className="relative flex items-center gap-1.5">
+              <h2 className="text-base font-semibold text-[#F4F4F6]">
+                {getLatvianMonthName(viewMonth)} {viewYear}
+              </h2>
+              <button
+                type="button"
+                data-testid="calendar-legend-trigger"
+                onClick={() => setLegendOpen((open) => !open)}
+                aria-label="Kalendāra krāsu un birku skaidrojums"
+                aria-expanded={legendOpen}
+                aria-haspopup="dialog"
+                title="Krāsu un birku skaidrojums"
+                className={`h-7 w-7 rounded-full border inline-flex items-center justify-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500/70 ${
+                  legendOpen
+                    ? 'bg-orange-500/15 border-orange-500/50 text-orange-400'
+                    : 'bg-[#242428] border-[#2E2E34] text-[#A1A1AA] hover:text-[#F4F4F6] hover:border-[#3A3A42]'
+                }`}
+              >
+                <Info className="w-3.5 h-3.5" aria-hidden="true" />
+              </button>
+
+              {legendOpen && (
+                <div
+                  role="dialog"
+                  aria-label="Kalendāra apzīmējumi"
+                  data-testid="calendar-legend-popover"
+                  className="absolute left-1/2 -translate-x-1/2 top-full mt-2 z-30 w-64 max-w-[calc(100vw-3rem)] rounded-2xl bg-[#1C1C1C] border border-[#2E2E34] shadow-2xl p-3.5 space-y-2.5 text-left"
+                >
+                  <div className="text-xs font-semibold text-[#F4F4F6] pb-1.5 border-b border-[#2E2E34]">
+                    Kalendāra apzīmējumi
+                  </div>
+                  <div className="space-y-2 text-xs text-[#A1A1AA]">
+                    <div className="flex items-center gap-2.5">
+                      <span className="w-3.5 h-3.5 rounded bg-emerald-500/30 border border-emerald-500/60 shrink-0" />
+                      <span>Darba diena (aktīvā nedēļa)</span>
+                    </div>
+                    <div className="flex items-center gap-2.5">
+                      <span className="px-1.5 py-0.5 rounded bg-orange-500/20 text-orange-400 font-mono text-[10px] font-semibold leading-none shrink-0">
+                        10h
+                      </span>
+                      <span>Pagarinātā 10h braukšanas diena</span>
+                    </div>
+                    <div
+                      data-testid="calendar-legend-9h"
+                      className="flex items-center gap-2.5"
+                    >
+                      <span className="px-1.5 py-0.5 rounded bg-violet-500/25 border border-violet-500/40 text-violet-300 font-mono text-[10px] font-semibold leading-none shrink-0">
+                        9h
+                      </span>
+                      <span>Saīsinātā 9h atpūta / 15h maiņa</span>
+                    </div>
+                    <div className="flex items-center gap-2.5">
+                      <span className="w-3.5 h-3.5 rounded bg-sky-500/25 border border-sky-500/50 shrink-0" />
+                      <span>Iknedēļas atpūta (24h/45h)</span>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+
             <button
               type="button"
               onClick={nextMonth}
@@ -566,33 +645,6 @@ export const CalendarTabView: React.FC<CalendarTabViewProps> = ({
                 </button>
               );
             })}
-          </div>
-
-          {/* Compact Legend */}
-          <div className="pt-3 border-t border-[#2E2E34] flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-[#A1A1AA]">
-            <span className="inline-flex items-center gap-1.5">
-              <span className="w-3 h-3 rounded bg-emerald-500/30 border border-emerald-500/60" />
-              Darba diena (aktīvā nedēļa)
-            </span>
-            <span className="inline-flex items-center gap-1.5">
-              <span className="px-1 py-0.5 rounded bg-orange-500/20 text-orange-400 font-mono text-[10px] font-semibold leading-none">
-                10h
-              </span>
-              Pagarinātā 10h diena
-            </span>
-            <span
-              data-testid="calendar-legend-9h"
-              className="inline-flex items-center gap-1.5"
-            >
-              <span className="px-1 py-0.5 rounded bg-violet-500/25 border border-violet-500/40 text-violet-300 font-mono text-[10px] font-semibold leading-none">
-                9h
-              </span>
-              Saīsinātā 9h atpūta / 15h maiņa
-            </span>
-            <span className="inline-flex items-center gap-1.5">
-              <span className="w-3 h-3 rounded bg-sky-500/25 border border-sky-500/50" />
-              Iknedēļas atpūta (24h/45h)
-            </span>
           </div>
         </section>
 

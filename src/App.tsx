@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowLeftRight,
   BarChart3,
   Calendar as CalendarIcon,
   Clock,
@@ -123,6 +124,7 @@ export default function App() {
   const [undoOpen, setUndoOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
+  const [showLastFull45h, setShowLastFull45h] = useState(false);
   const [calendarDateJump, setCalendarDateJump] = useState<CalendarDateJump | null>(null);
   const [mapFocusJump, setMapFocusJump] = useState<MapExternalFocus | null>(null);
 
@@ -770,9 +772,9 @@ export default function App() {
           {/* Compact 2-Column Weekly Rest Capsules */}
           <div
             data-testid="header-weekly-rest-bar"
-            className="grid grid-cols-2 gap-2"
+            className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.12fr)] sm:grid-cols-2 gap-1.5 sm:gap-2"
           >
-            <div className="rounded-lg bg-[#1C1C1C] border border-[#2E2E34] px-2.5 py-1.5 text-[11px] sm:text-xs font-mono tabular-nums truncate">
+            <div className="rounded-lg bg-[#1C1C1C] border border-[#2E2E34] px-2 sm:px-2.5 py-1.5 text-[10.5px] sm:text-xs tracking-tight sm:tracking-normal font-mono tabular-nums truncate">
               <span className="text-[#A1A1AA] font-sans">
                 Pēdējā
                 {weeklyStatus.lastWeeklyRestKind
@@ -787,16 +789,57 @@ export default function App() {
               </span>
             </div>
 
-            <div className="rounded-lg bg-[#1C1C1C] border border-[#2E2E34] px-2.5 py-1.5 text-[11px] sm:text-xs font-mono tabular-nums truncate">
-              <span className="text-[#A1A1AA] font-sans">
-                Nākamā ({weeklyStatus.effectiveTargetHours}h):{' '}
+            <button
+              type="button"
+              data-testid="header-next-45h-toggle"
+              onClick={() => setShowLastFull45h((prev) => !prev)}
+              aria-pressed={showLastFull45h}
+              aria-label={
+                showLastFull45h
+                  ? 'Rādīt nākamo plānoto iknedēļas atpūtu'
+                  : 'Rādīt pēdējo pabeigto 45h iknedēļas atpūtu'
+              }
+              title={
+                showLastFull45h
+                  ? 'Uzspied, lai redzētu nākamo plānoto atpūtu'
+                  : 'Uzspied, lai redzētu pēdējo pabeigto 45h atpūtu'
+              }
+              className={`rounded-lg border px-2 sm:px-2.5 py-1.5 text-[10.5px] sm:text-xs tracking-tight sm:tracking-normal font-mono tabular-nums flex items-center justify-between gap-1 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500/70 cursor-pointer ${
+                showLastFull45h
+                  ? 'bg-[#242428] border-orange-500/50 hover:border-orange-400/70'
+                  : 'bg-[#1C1C1C] border-orange-500/30 hover:bg-[#242428] hover:border-orange-500/55'
+              }`}
+            >
+              <span className="truncate">
+                {showLastFull45h ? (
+                  <>
+                    <span className="text-[#A1A1AA] font-sans">Pēdējā (45h): </span>
+                    <span className="text-amber-300 font-medium">
+                      {weeklyStatus.lastFull45hRestEndIso
+                        ? formatDayMonthHM(weeklyStatus.lastFull45hRestEndIso)
+                        : '—'}
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <span className="text-[#A1A1AA] font-sans">
+                      Nākamā ({weeklyStatus.effectiveTargetHours}h):{' '}
+                    </span>
+                    <span className="text-orange-400 font-medium">
+                      {weeklyStatus.weeklyRestDeadlineIso
+                        ? formatDayMonthHM(weeklyStatus.weeklyRestDeadlineIso)
+                        : '—'}
+                    </span>
+                  </>
+                )}
               </span>
-              <span className="text-orange-400 font-medium">
-                {weeklyStatus.weeklyRestDeadlineIso
-                  ? formatDayMonthHM(weeklyStatus.weeklyRestDeadlineIso)
-                  : '—'}
-              </span>
-            </div>
+              <ArrowLeftRight
+                className={`w-2.5 h-2.5 sm:w-3 sm:h-3 shrink-0 transition-colors ${
+                  showLastFull45h ? 'text-orange-400' : 'text-[#71717A]'
+                }`}
+                aria-hidden="true"
+              />
+            </button>
           </div>
         </header>
 
