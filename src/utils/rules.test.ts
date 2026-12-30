@@ -5,6 +5,8 @@ import {
   formatDurationHMS,
   formatLatvianHeaderDate,
   formatDayMonthHM,
+  formatDateTimeWithWeekday,
+  getWorkWeekWeekdayLabels,
 } from './dateTime';
 import {
   analyzeReducedDailyRests,
@@ -504,6 +506,45 @@ test('EU 9h reduced daily rest detects both 9h-11h pauses AND >13h shifts (even 
   assert.equal(pairedEvents.length, 1);
   assert.equal(pairedEvents[0].reason, 'both');
 });
+
+test('Work week 6-day Latvian weekday labels and deadline weekday abbreviation', () => {
+  // Sunday Dec 27, 2026 07:08 -> Sv, P, O, T, C, Pk; +6 days deadline -> Sestd., 02.01.2027 07:08
+  const sundayStart = new Date(2026, 11, 27, 7, 8, 0);
+  assert.deepEqual(getWorkWeekWeekdayLabels(sundayStart.toISOString()), [
+    'Sv',
+    'P',
+    'O',
+    'T',
+    'C',
+    'Pk',
+  ]);
+  const saturdayDeadline = new Date(2027, 0, 2, 7, 8, 0);
+  assert.equal(formatDateTimeWithWeekday(saturdayDeadline), 'Sestd., 02.01.2027 07:08');
+
+  // Thursday wraparound across weekend: C, Pk, S, Sv, P, O
+  const thursdayStart = new Date(2026, 11, 31, 6, 0, 0);
+  assert.deepEqual(getWorkWeekWeekdayLabels(thursdayStart.toISOString()), [
+    'C',
+    'Pk',
+    'S',
+    'Sv',
+    'P',
+    'O',
+  ]);
+
+  // All 7 weekday abbreviations
+  assert.equal(formatDateTimeWithWeekday(new Date(2026, 11, 27, 9, 5)), 'Svētd., 27.12.2026 09:05');
+  assert.equal(formatDateTimeWithWeekday(new Date(2026, 11, 28, 9, 5)), 'Pirmd., 28.12.2026 09:05');
+  assert.equal(formatDateTimeWithWeekday(new Date(2026, 11, 29, 9, 5)), 'Otrd., 29.12.2026 09:05');
+  assert.equal(formatDateTimeWithWeekday(new Date(2026, 11, 30, 9, 5)), 'Trešd., 30.12.2026 09:05');
+  assert.equal(formatDateTimeWithWeekday(new Date(2026, 11, 31, 9, 5)), 'Ceturtd., 31.12.2026 09:05');
+  assert.equal(formatDateTimeWithWeekday(new Date(2027, 0, 1, 9, 5)), 'Piektd., 01.01.2027 09:05');
+
+  // Null/invalid input returns null / em-dash safely
+  assert.equal(getWorkWeekWeekdayLabels(null), null);
+  assert.equal(formatDateTimeWithWeekday('invalid-date'), '—');
+});
+
 
 
 

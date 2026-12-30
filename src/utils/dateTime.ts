@@ -10,6 +10,18 @@ const LV_WEEKDAYS = [
 
 const LV_WEEKDAYS_SHORT = ['Pr', 'Ot', 'Tr', 'Ce', 'Pk', 'Se', 'Sv'];
 
+// Indexed by Date.prototype.getDay() (0 = Sunday .. 6 = Saturday)
+const LV_WEEKDAYS_COMPACT_BY_DAY = ['Sv', 'P', 'O', 'T', 'C', 'Pk', 'S'];
+const LV_WEEKDAYS_ABBR_BY_DAY = [
+  'Svētd.',
+  'Pirmd.',
+  'Otrd.',
+  'Trešd.',
+  'Ceturtd.',
+  'Piektd.',
+  'Sestd.',
+];
+
 const LV_MONTHS_GENITIVE = [
   'janvāris',
   'februāris',
@@ -107,6 +119,24 @@ export function formatDateShort(isoOrDate: string | Date): string {
 
 export function formatDateTimeShort(isoOrDate: string | Date): string {
   return `${formatDateShort(isoOrDate)} ${formatTimeHM(isoOrDate)}`;
+}
+
+export function formatDateTimeWithWeekday(isoOrDate: string | Date): string {
+  const d = typeof isoOrDate === 'string' ? new Date(isoOrDate) : isoOrDate;
+  if (Number.isNaN(d.getTime())) return '—';
+  return `${LV_WEEKDAYS_ABBR_BY_DAY[d.getDay()]}, ${formatDateTimeShort(d)}`;
+}
+
+/**
+ * Returns 6 short Latvian weekday labels (e.g. ['Sv', 'P', 'O', 'T', 'C', 'Pk'])
+ * starting from the first working day of the current 6-day work week cycle.
+ */
+export function getWorkWeekWeekdayLabels(workWeekStartIso: string | null): string[] | null {
+  if (!workWeekStartIso) return null;
+  const d = new Date(workWeekStartIso);
+  if (Number.isNaN(d.getTime())) return null;
+  const startDay = d.getDay();
+  return Array.from({ length: 6 }, (_, i) => LV_WEEKDAYS_COMPACT_BY_DAY[(startDay + i) % 7]);
 }
 
 export function formatDayMonth(isoOrDate: string | Date): string {

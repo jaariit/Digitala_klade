@@ -8,9 +8,10 @@ import {
 } from '../utils/euRules';
 import {
   formatDateShort,
-  formatDateTimeShort,
+  formatDateTimeWithWeekday,
   formatDurationHM,
   formatTimeHM,
+  getWorkWeekWeekdayLabels,
 } from '../utils/dateTime';
 
 interface EuRegulationCardsProps {
@@ -87,6 +88,7 @@ export const EuRegulationCards: React.FC<EuRegulationCardsProps> = ({
 
   const workDayClamped = Math.min(6, Math.max(1, weekly.currentWorkDay));
   const workDayProgressPct = Math.min(100, Math.round((workDayClamped / 6) * 100));
+  const workWeekWeekdays = getWorkWeekWeekdayLabels(weekly.workWeekStartIso);
 
   const restThresholds =
     daily.mode === 'resting' && activeRestStartIso
@@ -375,37 +377,73 @@ export const EuRegulationCards: React.FC<EuRegulationCardsProps> = ({
         </div>
 
         {/* 6-day visual step bar */}
-        <div className="space-y-2">
-          <div className="grid grid-cols-6 gap-1.5" aria-hidden="true">
+        <div className="space-y-2.5">
+          <div
+            data-testid="work-week-progress"
+            className="grid grid-cols-6 gap-1.5"
+          >
             {[1, 2, 3, 4, 5, 6].map((day) => {
               const filled = day <= weekly.currentWorkDay;
               const isCurrent = day === workDayClamped;
+              const weekdayLabel = workWeekWeekdays ? workWeekWeekdays[day - 1] : null;
               return (
-                <div
-                  key={day}
-                  className={`h-2 rounded-sm ${
-                    weekly.isOverdue
-                      ? 'bg-red-500'
-                      : isCurrent
-                      ? 'bg-amber-500'
-                      : filled
-                      ? 'bg-[#A1A1AA]'
-                      : 'bg-[#2E2E34]'
-                  }`}
-                />
+                <div key={day} className="flex flex-col items-center gap-1.5">
+                  <div
+                    aria-hidden="true"
+                    className={`h-2 w-full rounded-sm ${
+                      weekly.isOverdue
+                        ? 'bg-red-500'
+                        : isCurrent
+                        ? 'bg-amber-500'
+                        : filled
+                        ? 'bg-[#A1A1AA]'
+                        : 'bg-[#2E2E34]'
+                    }`}
+                  />
+                  {weekdayLabel && (
+                    <span
+                      data-testid={`work-week-day-label-${day}`}
+                      data-state={
+                        weekly.isOverdue
+                          ? 'overdue'
+                          : isCurrent
+                          ? 'current'
+                          : filled
+                          ? 'completed'
+                          : 'upcoming'
+                      }
+                      className={`text-[11px] sm:text-xs leading-none tracking-tight select-none ${
+                        weekly.isOverdue
+                          ? 'text-red-400 font-semibold'
+                          : isCurrent
+                          ? 'text-amber-500 font-semibold'
+                          : filled
+                          ? 'text-[#E4E4E8] font-medium'
+                          : 'text-[#6E6E78] font-normal'
+                      }`}
+                    >
+                      {weekdayLabel}
+                    </span>
+                  )}
+                </div>
               );
             })}
           </div>
-          <div className="flex items-center justify-between text-xs text-[#A1A1AA]">
-            <span>
+          <div className="flex items-center justify-between gap-2 text-xs text-[#A1A1AA]">
+            <span className="min-w-0">
               Termiņš:{' '}
-              <strong className="font-mono tabular-nums text-[#F4F4F6]">
+              <strong
+                data-testid="weekly-deadline-value"
+                className="font-mono tabular-nums text-[#F4F4F6]"
+              >
                 {weekly.weeklyRestDeadlineIso
-                  ? formatDateTimeShort(weekly.weeklyRestDeadlineIso)
+                  ? formatDateTimeWithWeekday(weekly.weeklyRestDeadlineIso)
                   : '—'}
               </strong>
             </span>
-            <span className="font-mono tabular-nums">{workDayProgressPct}%</span>
+            <span className="font-mono tabular-nums shrink-0 whitespace-nowrap">
+              {workDayProgressPct}%
+            </span>
           </div>
 
           {/* Weekly EU limits summary: 9h reduced rests & 10h extended driving days */}
